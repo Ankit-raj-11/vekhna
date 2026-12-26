@@ -122,7 +122,11 @@ function history(doc, query) {
       /\b(?:named (?:after|for)|in honor of)\b/i,
     ],
     [/design|architect/i, /\bdesigned by\b/i],
-    [/launch/i, /\blaunched\b.{0,110}\b(?:19|20)\d\d\b/i],
+    [
+      /launch/i,
+      /\blaunched\b.{0,110}\b(?:19|20)\d\d\b/i,
+      /\b(?:19|20)\d\d\b.{0,30}\blaunched\b/i,
+    ],
     [/open|inaugurat/i, /\bopened\b.{0,80}\b(?:18|19|20)\d\d\b/i],
   ]
     .filter(([intent]) => intent.test(query))
