@@ -16,7 +16,7 @@ const extraChecks = [
     'Observatory namesake',
     'Chandra X-ray Observatory NASA namesake origin name',
     /Chandra X-ray Observatory/,
-    [/in honor of.*Subrahmanyan Chandrasekhar/i],
+    [/(?:in honor of|named after).*Subrahmanyan Chandrasekhar/i],
   ],
   [
     'Mission launch',

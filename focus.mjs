@@ -152,6 +152,7 @@ function history(doc, query) {
         Number(isLaunchDoc && a.test('launch')),
     )
   if (!eventsFiltered.length) return
+  const origParagraphs = (doc.history || []).filter((p) => bare(p).length > 35)
   const paragraphs = [...(doc.history || [])]
   if (/launch/i.test(query)) {
     const launch = (p) =>
@@ -160,11 +161,13 @@ function history(doc, query) {
         : 0
     paragraphs.sort((a, b) => launch(b) - launch(a))
   }
+  const splitSentences = (p) =>
+    bare(p)
+      .replace(/\s*\[\d{1,3}\]/g, '')
+      .split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])/)
   const findLine = (pat, withRoleSentence = false) => {
     for (const s of paragraphs) {
-      const lines = bare(s)
-        .replace(/\s*\[\d{1,3}\]/g, '')
-        .split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])/)
+      const lines = splitSentences(s)
       const i = lines.findIndex((line) => pat.test(line))
       if (i >= 0 && lines[i].trim().length > 30) {
         const first = lines[i].trim()
@@ -192,19 +195,130 @@ function history(doc, query) {
         title: doc.subject || 'History',
         content: [named, born].join('\n'),
       }
+    if (isObjectOrMission && !born) {
+      const renamePara = origParagraphs.find(
+        (p) =>
+          /\brenamed\b/i.test(p) &&
+          /\b(?:in honor of|named (?:after|for)|suggested the name)\b/i.test(p),
+      )
+      if (renamePara) {
+        const lines = splitSentences(renamePara)
+        const rIdx = lines.findIndex((l) => /\brenamed\b/i.test(l))
+        const hIdx = lines.findIndex((l) =>
+          /\b(?:in honor of|named (?:after|for))\b/i.test(l),
+        )
+        if (rIdx >= 0 && hIdx >= rIdx && hIdx - rIdx <= 2) {
+          const picked = lines
+            .slice(rIdx, hIdx + 1)
+            .join(' ')
+            .trim()
+          if (picked.length > 40 && picked.length < 700) {
+            const needsSubject =
+              doc.subject &&
+              !picked.toLowerCase().includes(doc.subject.toLowerCase())
+            return {
+              kind: 'section',
+              title: doc.subject || 'History',
+              content: needsSubject ? doc.subject + '\n' + picked : picked,
+            }
+          }
+        }
+      }
+    }
   }
   for (const [, ...pats] of eventsFiltered) {
     for (const pat of pats) {
       const content = findLine(pat, namesakeIntent)
       if (content && content.length > 35) {
+        let full = content
+        if (
+          birthIntent &&
+          !isObjectOrMission &&
+          origParagraphs[0] &&
+          origParagraphs[0].length <= 750 &&
+          pat.test(origParagraphs[0])
+        ) {
+          const p0 = bare(origParagraphs[0])
+            .replace(/\s*\[\d{1,3}\]/g, '')
+            .trim()
+          if (p0.length > full.length && p0.includes(full.slice(0, 40))) {
+            full = p0
+          }
+        }
+        if (isObjectOrMission && (namesakeIntent || /launch/i.test(query))) {
+          const origLeadSent = origParagraphs[0]
+            ? splitSentences(origParagraphs[0])[0]?.trim()
+            : ''
+          if (
+            origLeadSent &&
+            origLeadSent.length > 40 &&
+            origLeadSent.length < 320 &&
+            !full.includes(origLeadSent)
+          ) {
+            full = /launch/i.test(query)
+              ? full + '\n' + origLeadSent
+              : origLeadSent + '\n' + full
+          }
+          if (!/\bNASA\b/.test(full)) {
+            const nasaLead = origParagraphs
+              .slice(0, 3)
+              .flatMap((p) => splitSentences(p))
+              .find(
+                (s) =>
+                  /\bNASA\b/.test(s) &&
+                  !/\brenamed\b/i.test(s) &&
+                  s.length > 40 &&
+                  s.length < 320,
+              )
+            if (nasaLead && !full.includes(nasaLead)) {
+              full = nasaLead.trim() + '\n' + full
+            }
+          }
+        }
+        if (birthIntent && !isObjectOrMission && !/\bborn\b/i.test(full)) {
+          const bornSent = origParagraphs
+            .flatMap((p) => splitSentences(p))
+            .find(
+              (s) =>
+                /\bwas born\b.{0,80}\b(?:1[5-9]|20)\d\d\b/i.test(s) &&
+                s.length > 25 &&
+                s.length < 320,
+            )
+          if (bornSent && !full.includes(bornSent)) {
+            full = full + '\n' + bornSent.trim()
+          }
+        }
+        if (birthIntent && namesakeIntent && !isObjectOrMission) {
+          const qProper = (
+            query.match(
+              /\b[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+|\s+X-ray|\s+of|\s+the){1,4}\b/g,
+            ) || []
+          ).filter((p) => !full.toLowerCase().includes(p.toLowerCase()))
+          if (qProper.length) {
+            const refSent = origParagraphs
+              .slice(0, 6)
+              .flatMap((p) => splitSentences(p))
+              .find(
+                (s) =>
+                  s.length > 25 &&
+                  s.length < 320 &&
+                  qProper.some((p) =>
+                    s.toLowerCase().includes(p.toLowerCase()),
+                  ),
+              )
+            if (refSent && !full.includes(refSent)) {
+              full = full + '\n' + refSent.trim()
+            }
+          }
+        }
         const needsSubject =
-          (birthIntent || /launch/i.test(query)) &&
+          (birthIntent || namesakeIntent || /launch/i.test(query)) &&
           doc.subject &&
-          !content.toLowerCase().includes(doc.subject.toLowerCase())
+          !full.toLowerCase().includes(doc.subject.toLowerCase())
         return {
           kind: 'section',
           title: doc.subject || 'History',
-          content: needsSubject ? doc.subject + '\n' + content : content,
+          content: needsSubject ? doc.subject + '\n' + full : full,
         }
       }
     }
@@ -574,7 +688,10 @@ function excerpts(doc, query) {
         const numericFree = all
           .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
           .find((line) => /free tier provides 1 million requests/i.test(line))
-        const body = [...eventLines, numericFree]
+        const shortFree = all
+          .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+          .find((line) => /free tier provides 1M requests per month/i.test(line))
+        const body = [...eventLines, numericFree, shortFree]
           .filter(Boolean)
           .join('\n')
           .slice(0, 1500)

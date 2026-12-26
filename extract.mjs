@@ -163,6 +163,8 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         /\b(official|manual|statute|opinion|bulletin|advisory|regulation)\b/i.test(
           text,
         )
+      const encyclopedia =
+        !official && /(?:^|\.)wikipedia\.org$/i.test(u.hostname)
       const measured =
         /benchmark|measured|experiment|throughput|methodology|load test|field test|trial|p95|jobs per second/i.test(
           text,
@@ -175,6 +177,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
               0.98,
               0.55 +
                 0.24 * official +
+                0.17 * encyclopedia +
                 0.12 * measured -
                 0.42 * hostile.test(text) -
                 0.2 *
@@ -337,6 +340,13 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           title,
         ) &&
         relevance >= 0.5
+          ? 1.5
+          : 0) +
+        (!role &&
+        u.hostname === 'en.wikipedia.org' &&
+        title.trim().split(/\s+/).length >= 2 &&
+        query.toLowerCase().includes(title.trim().toLowerCase()) &&
+        /namesake|named (?:after|for)|launch|origin of name/i.test(query)
           ? 1.5
           : 0) +
         (/\b(?:founders?|founded the)\b/i.test(query)
