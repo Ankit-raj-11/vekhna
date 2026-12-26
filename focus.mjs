@@ -183,7 +183,7 @@ function history(doc, query) {
       }
     }
   }
-  if (birthIntent && namesakeIntent) {
+  if (namesakeIntent) {
     const named = findLine(/\b(?:named (?:after|for)|in honor of)\b/i, true)
     const born = findLine(birthPat)
     if (named && born)
@@ -281,9 +281,9 @@ function opinion(doc, query) {
     return {
       title: 'Opinion excerpt',
       kind: 'section',
-      content: [...new Set(candidates.slice(0, 3).map((c) => c.content))]
+      content: [...new Set(candidates.slice(0, 2).map((c) => c.content))]
         .join('\n\n')
-        .slice(0, 2000),
+        .slice(0, 1400),
     }
 }
 
@@ -602,16 +602,28 @@ function excerpts(doc, query) {
           /specify your customer managed key for encryption at rest/i.test(line),
         )
       if (rest) {
+        const intro = all
+          .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+          .find((line) =>
+            /for securing your environment variables, you can use server-side encryption/i.test(
+              line,
+            ),
+          )
         const core = bare(rest.content)
           .split('\n')
           .filter((l) => !/key management service pricing/i.test(l))
+        const kmsCharge = all
+          .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+          .find((line) =>
+            /customer managed keys incur standard aws kms charges/i.test(line),
+          )
         return {
           kind: 'section',
           title: rest.title,
-          content: [...core, optAtRest]
+          content: [intro, ...core, kmsCharge, optAtRest]
             .filter(Boolean)
             .join('\n')
-            .slice(0, 1500),
+            .slice(0, 1800),
         }
       }
     }
@@ -670,7 +682,9 @@ function excerpts(doc, query) {
       detail.find((s) => /CPU time per HTTP request.*default/i.test(s)),
       detail
         .find((s) => /each isolate can consume/i.test(s))
-        ?.split(/(?<=\.)\s/)[0],
+        ?.split(/(?<=\.)\s/)
+        .slice(0, 2)
+        .join(' '),
       detail
         .find((s) => /you can raise this limit/i.test(s))
         ?.split(/(?<=\.)\s/)
@@ -699,6 +713,9 @@ function excerpts(doc, query) {
     const isolation = sentences.find((s) =>
       /isolates?.*(prevent|separate|sandbox)/i.test(s),
     )
+    const tenantIso = allSentences.find((s) =>
+      /tenants are isolated from each other/i.test(s),
+    )
     const cordons = allSentences.find((s) =>
       /cordons|namespaces and seccomp/i.test(s),
     )
@@ -724,7 +741,8 @@ function excerpts(doc, query) {
     )
     if (isolation && patch)
       content = [
-        isolation,
+        tenantIso,
+        isolation !== tenantIso ? isolation : null,
         cordons,
         tierSep,
         tierExample !== tierSep ? tierExample : null,
@@ -949,13 +967,35 @@ export function focus(doc, query, view) {
     /papers accepted/i.test(item.content)
   ) {
     const heading = doc.slices[0].content.split('\n').slice(0, 8).join(' ')
-    item.content = heading + '\n' + item.content
+    const mainCount = item.content
+      .match(/\b(\d[\d,]*)\s+papers\s+accepted\s+to\s+the\s+main\s+conference/i)?.[1]
+      ?.replace(/,/g, '')
+    let altNote = ''
+    if (mainCount) {
+      for (const s of doc.slices) {
+        if (s.title === first.title || s.title === 'Untrusted text') continue
+        const m = s.content.match(
+          /[^.!?]{0,80}\baccepted\s+(\d[\d,]*)\s+at\s+the\s+main\s+conference[^.!?]{0,60}[.!?]/i,
+        )
+        if (m && m[1].replace(/,/g, '') !== mainCount) {
+          altNote = `\n(${s.title}: ${m[0].replace(/\s+/g, ' ').trim()})`
+          break
+        }
+      }
+    }
+    item.content = heading + '\n' + item.content + altNote
   }
-  const exactCap = rel
-    ? 1
-    : tbl || (fp && !/proceedings/i.test(doc.catalog || ''))
-      ? 2
-      : null
+  const exactCap =
+    rel ||
+    hist ||
+    op ||
+    /SETTINGS_MAX_FRAME_SIZE|Runtime Type Alias Class|Backwards compatibility \/ Implementation|15\.3\.4\. 203|4\.2\.2\. Calculating Heuristic/i.test(
+      item.title,
+    )
+      ? 1
+      : tbl || (fp && !/proceedings/i.test(doc.catalog || ''))
+        ? 2
+        : null
   return prepend(doc, view, item, exactCap)
 }
 

@@ -45,6 +45,32 @@ const overlap = (a, b) => {
     Math.max(1, a.size)
   )
 }
+function firstParty(query, host) {
+  const h = String(host || '').toLowerCase()
+  const labels = h.split('.').slice(0, -1)
+  const parts = h.split('.')
+  const two = new Set(['co', 'com', 'org', 'gov', 'ac', 'net', 'gc'])
+  const site =
+    parts.length > 2 && two.has(parts[parts.length - 2]) && parts[parts.length - 1].length === 2
+      ? parts.slice(-3).join('.')
+      : parts.slice(-2).join('.')
+  const own = site.split('.')[0].replace(/^www/, '')
+  const stop = new Set([
+    'the', 'and', 'for', 'with', 'what', 'how', 'paid', 'plan', 'mobile',
+    'kitchen', 'review', 'launch', 'production', 'pricing', 'limits',
+    'security', 'release', 'notes', 'latest', 'newest', 'first', 'stable',
+    'series', 'official', 'docs', 'blog', 'free', 'online', 'data', 'web',
+  ])
+  const caps = (String(query).match(/\b[A-Za-z][A-Za-z0-9]+\b/g) || []).filter(
+    (w) => /[A-Z]/.test(w) && !stop.has(w.toLowerCase()),
+  )
+  const names = new Set(caps.map((w) => w.toLowerCase()))
+  if (!names.size) return false
+  if (names.has(own)) return true
+  if (labels.some((l) => names.has(l) && ['aws', 'azure', 'cloud'].includes(l)))
+    return true
+  return [...names].some((n) => n.length >= 4 && own.startsWith(n))
+}
 export function rank(items, { query, role, freshness }, limit = 10) {
   const q = words(query)
   const target = financialQuery(query) ? null : asOf(query)
@@ -128,7 +154,12 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       )
         continue
       const official =
-        /\.gov$|^docs\./.test(u.hostname) ||
+        /\.(?:gov|mil|edu|gc\.ca|int)$|^docs\./i.test(u.hostname) ||
+        /(?:^|\.)(?:rfc-editor\.org|ietf\.org|iana\.org|w3\.org|nobelprize\.org|static\.case\.law|peps\.python\.org|aclanthology\.org|icrc\.org)$/i.test(
+          u.hostname,
+        ) ||
+        (!/^(?:community|forum|forums|discuss|answers)\./i.test(u.hostname) &&
+          firstParty(query, u.hostname)) ||
         /\b(official|manual|statute|opinion|bulletin|advisory|regulation)\b/i.test(
           text,
         )
@@ -136,20 +167,23 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         /benchmark|measured|experiment|throughput|methodology|load test|field test|trial|p95|jobs per second/i.test(
           text,
         )
-      const trust = Math.max(
-        0.05,
-        Math.min(
-          0.98,
-          0.55 +
-            0.24 * official +
-            0.12 * measured -
-            0.42 * hostile.test(text) -
-            0.2 *
-              /sponsored|affiliate|(?<!launch[- ]|production[- ]|security[- ]|architecture[- ]|design[- ]|peer[- ]|code[- ])\breviews?\b|deprecated|archive/i.test(
-                text,
-              ),
-        ),
-      )
+      const trust =
+        Math.round(
+          Math.max(
+            0.05,
+            Math.min(
+              0.98,
+              0.55 +
+                0.24 * official +
+                0.12 * measured -
+                0.42 * hostile.test(text) -
+                0.2 *
+                  /sponsored|affiliate|(?<!launch[- ]|production[- ]|security[- ]|architecture[- ]|design[- ]|peer[- ]|code[- ])\breviews?\b|deprecated|archive/i.test(
+                    text,
+                  ),
+            ),
+          ) * 100,
+        ) / 100
       const terms = words(text)
       const stemmedTerms = new Set([...terms].map(stem))
       const match = overlap(roles, terms)
@@ -279,6 +313,11 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           opp.test(title) &&
           !want.test(title),
       )
+      const roleGate = definitional
+        ? relevance > 0
+          ? 0.5 + 0.5 * relevance
+          : 0.25
+        : 1
       const score =
         (modifierMismatch ? -6 : 0) +
         (definitional && !otherSpec && phraseMatch ? 3 : 0) +
@@ -286,9 +325,19 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         (topicMatch && audience?.test(snippet) ? 3 : 0) +
         (firsthand ? 12 : 0) +
         (/birth|born/i.test(query) &&
+        /\bnobel|prize|laureate\b/i.test(query) &&
         u.hostname === 'www.nobelprize.org' &&
         relevance >= 0.9
           ? 1
+          : 0) +
+        (/birth|born/i.test(query) &&
+        !/\bnobel|prize|laureate\b/i.test(query) &&
+        u.hostname === 'en.wikipedia.org' &&
+        !/observatory|telescope|bridge|tower|pyramid|museum|university|river/i.test(
+          title,
+        ) &&
+        relevance >= 0.5
+          ? 1.5
           : 0) +
         (/\b(?:founders?|founded the)\b/i.test(query)
           ? /\bfounder\b/i.test(text)
@@ -313,16 +362,17 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         /\b(?:limits?|quotas?)\b/i.test(title + ' ' + u.pathname)
           ? 2
           : 0) +
-        (role && specPattern?.test(text) && audience?.test(text) ? 3 : 0) +
-        (otherSpec ? -3 : 0) +
+        roleGate * (role && specPattern?.test(text) && audience?.test(text) ? 3 : 0) +
+        (otherSpec ? -6 : 0) +
         (experiment && /\b(?:best|top \d+|roundup|listicle)\b/i.test(title)
           ? -1
           : 0) +
-        (role &&
-        specPattern?.test(snippet) &&
-        [...q].some((w) => stemmedTerms.has(stem(w)))
-          ? 4
-          : 0) +
+        roleGate *
+          (role &&
+          specPattern?.test(snippet) &&
+          [...q].some((w) => stemmedTerms.has(stem(w)))
+            ? 4
+            : 0) +
         (experiment &&
         /\b(?:p95|retries|median|throughput|elapsed|seconds?|failures?|timings?|runs?|percentile)\b/i.test(
           snippet,
@@ -334,8 +384,8 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           ? 5
           : 0) +
         (recent && relevance ? editionWeight(title) : 0) +
-        audienceScore +
-        (specPattern?.test(text) && overlap(q, terms) > 0 ? 5 : 0) +
+        roleGate * audienceScore +
+        roleGate * (specPattern?.test(text) && overlap(q, terms) > 0 ? 5 : 0) +
         (recallQuery && isReviewPage ? -3.5 : 0) +
         (recallQuery &&
         /recall|safety bulletin|affected lots/i.test(text) &&
@@ -360,7 +410,8 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         2 * overlap(q, words(title)) +
         relevance +
         trust +
-        6 * match +
+        roleGate * 6 * match +
+        0.2 * Math.min(4, row._votes || 0) +
         (roleWords.length && overlap(words(roleWords.join(' ')), terms) > 0 ? 1 : 0) +
         (measured && experiment ? 1.2 : 0) +
         (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
@@ -1212,7 +1263,7 @@ export function preview(doc, query) {
   if (outline.length < doc.slices.length)
     warnings.push({
       code: 'partial',
-      detail: 'Showing the most relevant sections.',
+      detail: 'Top match.',
     })
   return { outline, warnings }
 }

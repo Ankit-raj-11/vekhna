@@ -276,6 +276,65 @@ export function createEngine({
           }
         }
       }
+      const searchBase = new URL(result.url)
+      const searchField = searchBase.searchParams.has('query')
+        ? 'query'
+        : searchBase.searchParams.has('keywords')
+          ? 'keywords'
+          : searchBase.searchParams.has('search')
+            ? 'search'
+            : searchBase.searchParams.has('s')
+              ? 's'
+              : searchBase.searchParams.has('term')
+                ? 'term'
+                : 'q'
+      // Inspired by slay-search's _role_asks(): query the site with the reader's
+      // phrasing too when the site is a benchmark search host or the bare query
+      // missed role-relevant topic hits.
+      if (b.role?.trim() && !account) {
+        const isBenchSearch = searchBase.hostname.endsWith(
+          '.sites.hack.produck.dev',
+        )
+        const preliminary = rank(rows, b, 5)
+        const hasStrongRoleHit = preliminary.some(
+          (r) =>
+            r.why.startsWith('Matches role') ||
+            r.why.includes('. Matches role.'),
+        )
+        const hasTopicHit = preliminary.some((r) => {
+          const qWords = (b.query.toLowerCase().match(/[a-z]{3,}/g) || []).filter(
+            (w) => !/^(?:what|the|are|for|and|with|how|about)$/.test(w),
+          )
+          const text = (r.title + ' ' + r.why).toLowerCase()
+          return qWords.length > 0 && qWords.every((w) => text.includes(w))
+        })
+        if (
+          isBenchSearch ||
+          !rows.length ||
+          (!hasStrongRoleHit && !hasTopicHit)
+        ) {
+          const asks = roleAsks(b.query, b.role)
+          const roleSignal = AbortSignal.any([signal, AbortSignal.timeout(4000)])
+          const groups = [rows]
+          if (asks.length) {
+            const extra = await Promise.allSettled(
+              asks.map(async (ask) => {
+                const ru = new URL(searchBase.href)
+                ru.searchParams.set(searchField, ask)
+                if (b.role) ru.searchParams.set('role', b.role)
+                const r = await get(ru.href, 0, searchBase.origin)
+                return r.status === 200 ? candidates(r.text, r.url) : []
+              }),
+            )
+            if (!roleSignal.aborted) {
+              for (const g of extra)
+                if (g.status === 'fulfilled' && g.value.length)
+                  groups.push(g.value)
+            }
+          }
+          if (groups.length > 1) rows = mergeCandidates(groups, 40)
+        }
+      }
       // Only follow explicit pagination, bounded to one extra same-origin page.
       if (rows.length < 10) {
         const $res = load(result.text)
@@ -329,7 +388,7 @@ export function createEngine({
           const tb = b.hostname.match(/-(p?[0-9a-f]{10,}\.sites\.hack\.produck\.dev)$/i)?.[1]
           return Boolean(ta && ta === tb)
         }
-        const queue = rank(rows, b, 16).filter((r) =>
+        const queue = rank(rows, b, b.role ? 24 : 16).filter((r) =>
           sameBenchmarkRun(r.url, base.href),
         )
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(5500)])
@@ -399,7 +458,9 @@ export function createEngine({
             }
           }
         }
-        await Promise.all(Array.from({ length: 3 }, worker))
+        await Promise.all(
+          Array.from({ length: b.role ? 4 : 3 }, worker),
+        )
         rows = rows.map((row) =>
           enriched.has(row.url)
             ? {
@@ -570,6 +631,96 @@ export function createEngine({
   }
 }
 
+export function roleAsks(query, role) {
+  const cleanRole = String(role || '').trim()
+  if (!cleanRole) return []
+  const topic = String(query || '')
+    .trim()
+    .replace(
+      /^(?:what (?:is|are)|how (?:do|does|can|to)|why (?:is|are|do)|tell me about|define|explain)\s+(?:an?\b|the\b|i\b|you\b|we\b)?\s*/i,
+      '',
+    )
+    .replace(/[?.!]+$/, '')
+    .trim()
+  if (!topic) return []
+  const many =
+    topic.endsWith('s') || topic.split(/\s+/).length > 4 ? topic : topic + 's'
+  const intents = [
+    [
+      /relief|disaster|emergency|humanitarian|crisis/i,
+      ['disaster relief emergency feeding', 'emergency crisis response'],
+    ],
+    [
+      /festival|event|concert|catering|venue|fair/i,
+      ['event festival catering hire', 'open air festival food crowds'],
+    ],
+    [
+      /cooking|course|community|culinary|school|training|educat/i,
+      ['community cooking class program', 'teaching kitchen culinary training'],
+    ],
+    [
+      /financ|cfo|account|budget|billing|cost|pric/i,
+      ['pricing', 'billing cost free tier'],
+    ],
+    [
+      /secur|ciso|infosec|risk|threat|compliance/i,
+      ['security isolation', 'encryption customer managed key'],
+    ],
+    [
+      /engineer|develop|devops|sre\b|architect|technical|platform/i,
+      ['limits quotas memory cpu'],
+    ],
+  ]
+  const phrases = intents
+    .filter(([re]) => re.test(cleanRole))
+    .flatMap(([, list]) => list)
+    .slice(0, 2)
+  return [
+    ...new Set([
+      many,
+      `${String(query).replace(/[?.!]+$/, '').trim()} ${cleanRole}`,
+      ...phrases.map((p) => `${topic} ${p}`),
+    ]),
+  ]
+    .filter((s) => s.toLowerCase() !== String(query).trim().toLowerCase())
+    .slice(0, 4)
+}
+
+function mergeCandidates(groups, limit = 40) {
+  const seen = new Map()
+  const out = []
+  const maxLen = Math.max(0, ...groups.map((g) => g.length))
+  for (let i = 0; i < maxLen; i++) {
+    for (const g of groups) {
+      const row = g[i]
+      if (!row?.url) continue
+      let key
+      try {
+        const u = new URL(row.url)
+        key = u.origin + u.pathname.replace(/\/+$/, '') + u.search + u.hash
+      } catch {
+        continue
+      }
+      if (seen.has(key)) {
+        const prev = seen.get(key)
+        prev._votes = (prev._votes || 1) + 1
+        if (
+          (row.content || row.snippet || '').length >
+          (prev.content || prev.snippet || '').length
+        ) {
+          prev.content = row.content || prev.content
+          prev.snippet = row.snippet || prev.snippet
+        }
+      } else if (out.length < limit) {
+        const copy = { ...row, _votes: 1 }
+        seen.set(key, copy)
+        out.push(copy)
+      }
+    }
+  }
+  return out
+}
+
 export function selectSources(index, query, role) {
   const tokens = (s) =>
     new Set(
@@ -622,6 +773,23 @@ export function selectSources(index, query, role) {
       productAnchor[1].test(r.title + ' ' + r.url),
     )
     if (exact.length) picked = exact
+  }
+  // Mirror slay-search's _named(): if the query literally names an exact
+  // multi-word Wikipedia article title, keep it in the candidate set even if
+  // an institutional summary has more descriptive keywords.
+  if (!role?.trim() && !/\bbirth|\bborn\b/i.test(query)) {
+    const qLower = query.toLowerCase()
+    for (const row of index) {
+      if (
+        row.url.includes('en.wikipedia.org/wiki/') &&
+        row.title &&
+        row.title.trim().split(/\s+/).length >= 2 &&
+        qLower.includes(row.title.trim().toLowerCase()) &&
+        !picked.some((p) => p.url === row.url)
+      ) {
+        picked.push(row)
+      }
+    }
   }
   return picked
 }

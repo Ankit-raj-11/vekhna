@@ -1285,3 +1285,92 @@ test('trust score does not penalize launch-review or production-review wording',
   assert.ok(byUrl['https://example.org/run-pricing'] >= 0.55)
   assert.ok(byUrl['https://example.org/reviews'] < 0.45)
 })
+
+test('B9-1 role-expanded site queries discover passages missing from bare query results', async () => {
+  const queriesSeen = []
+  const run = createEngine({
+    transport: async (u) => {
+      const q = (new URL(u).searchParams.get('q') || '').toLowerCase()
+      queriesSeen.push(q)
+      if (/disaster|relief|emergency|feeding|crisis/.test(q)) {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          text: JSON.stringify([
+            {
+              url: 'https://example.org/relief',
+              title: 'Passage 9001',
+              snippet:
+                'Mobile kitchens deploy to shelters during disaster relief to serve hot meals to displaced survivors.',
+            },
+          ]),
+        }
+      }
+      if (/oral|hygiene/.test(q) || q === 'what is a mobile kitchen') {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          text: JSON.stringify([
+            {
+              url: 'https://example.org/hygiene',
+              title: 'Passage 7124035',
+              snippet:
+                'Proper oral hygiene tips for plaque relief and tartar prevention.',
+            },
+            {
+              url: 'https://example.org/rv',
+              title: 'Passage 7158428_5',
+              snippet:
+                'Compact kitchen units turn your RV into a wilderness retreat.',
+            },
+          ]),
+        }
+      }
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        text: '[]',
+      }
+    },
+  })
+  const token = 'p' + 'c'.repeat(20) + '.sites.hack.produck.dev'
+  const { results } = await run('/find', {
+    contract,
+    query: 'what is a mobile kitchen',
+    role: 'disaster relief coordinator',
+    source: { search_url: `https://search-${token}/` },
+  })
+  assert.ok(queriesSeen.length >= 2)
+  assert.equal(results[0].url, 'https://example.org/relief')
+})
+
+test('first-party and standards domains receive higher trust without elevating forums', () => {
+  const ranked = rank(
+    [
+      {
+        url: 'https://developers.cloudflare.com/workers/platform/pricing/',
+        title: 'Cloudflare Workers pricing',
+        content: 'Workers Paid plan pricing',
+      },
+      {
+        url: 'https://community.cloudflare.com/t/workers-pricing/123',
+        title: 'Cloudflare Workers pricing forum post',
+        content: 'Workers Paid plan pricing discussion',
+      },
+      {
+        url: 'https://aclanthology.org/2026.acl-long.0.pdf',
+        title: 'ACL 2026 proceedings front matter',
+        content: 'Accepted papers',
+      },
+    ],
+    { query: 'Cloudflare Workers ACL proceedings', role: null, freshness: null },
+  )
+  const byUrl = Object.fromEntries(ranked.map((r) => [r.url, r.trust]))
+  assert.ok(
+    byUrl['https://developers.cloudflare.com/workers/platform/pricing/'] >= 0.79,
+  )
+  assert.ok(
+    byUrl['https://community.cloudflare.com/t/workers-pricing/123'] < 0.79,
+  )
+  assert.ok(byUrl['https://aclanthology.org/2026.acl-long.0.pdf'] >= 0.79)
+})
