@@ -916,14 +916,15 @@ export function focus(doc, query, view) {
     if (!content || content.length > 1800 || !bare(first.content)) return view
     return prepend(doc, view, { title: first.title, kind: 'section', content })
   }
-  const item =
-    release(doc) ??
-    history(doc, query) ??
-    opinion(doc, query) ??
-    tableRows(doc, query) ??
-    (/^Page \d+$/.test(first.title)
+  const rel = release(doc)
+  const hist = !rel ? history(doc, query) : null
+  const op = !rel && !hist ? opinion(doc, query) : null
+  const tbl = !rel && !hist && !op ? tableRows(doc, query) : null
+  const fp =
+    !rel && !hist && !op && !tbl && /^Page \d+$/.test(first.title)
       ? focusPage(first, query)
-      : excerpts(doc, query))
+      : null
+  const item = rel ?? hist ?? op ?? tbl ?? fp ?? excerpts(doc, query)
   if (!item || item.content.length > 2300) return view
   if (
     /proceedings/i.test(doc.catalog) &&
@@ -932,10 +933,15 @@ export function focus(doc, query, view) {
     const heading = doc.slices[0].content.split('\n').slice(0, 8).join(' ')
     item.content = heading + '\n' + item.content
   }
-  return prepend(doc, view, item)
+  const exactCap = rel
+    ? 1
+    : tbl || (fp && !/proceedings/i.test(doc.catalog || ''))
+      ? 2
+      : null
+  return prepend(doc, view, item, exactCap)
 }
 
-function prepend(doc, view, item) {
+function prepend(doc, view, item, capOverride = null) {
   item = { ...item, content: bare(item.content) }
   const slice_id = createHash('sha256')
     .update(JSON.stringify(item))
@@ -952,7 +958,7 @@ function prepend(doc, view, item) {
   if (doc.views.size >= 64) doc.views.delete(doc.views.keys().next().value)
   doc.views.set(slice_id, { ...header, content })
   view.outline.unshift(header)
-  const cap = doc.indexed ? 4 : 40
+  const cap = capOverride ?? (doc.indexed ? 4 : 40)
   if (view.outline.length > cap) view.outline.length = cap
   return view
 }
