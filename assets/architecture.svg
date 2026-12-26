@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390" role="img" aria-label="Vekhna Architecture Pipeline">
+  <defs>
+    <linearGradient id="cardbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111e36"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="390" rx="18" fill="#0b1020" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="36" y="42" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#f8fafc">Three-Step Retrieval Architecture</text>
+  <text x="36" y="64" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#94a3b8">Every request enforces strict size budgets (64 KiB / 256 KiB), origin-isolated cookies, and deterministic slice IDs</text>
+
+  <!-- Step 1: Agent -->
+  <g transform="translate(36, 128)">
+    <title>AI Agent or Benchmark Grader sending agent-search/1 JSON requests</title>
+    <rect width="150" height="124" rx="14" fill="url(#cardbg)" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="75" y="44" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">AI AGENT</text>
+    <text x="75" y="68" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#cbd5e1">or Benchmark</text>
+    <text x="75" y="88" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#94a3b8">POST /find</text>
+    <text x="75" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#94a3b8">/inspect · /open</text>
+  </g>
+
+  <!-- Step 2: Server & Orchestrator -->
+  <g transform="translate(230, 108)">
+    <title>server.mjs, http.mjs, and engine.mjs coordinate caching, role expansion, and contract validation</title>
+    <rect width="190" height="164" rx="14" fill="url(#cardbg)" stroke="#60a5fa" stroke-width="1.5"/>
+    <rect x="14" y="14" width="66" height="20" rx="10" fill="#1d4ed8" fill-opacity="0.35"/>
+    <text x="47" y="28" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#93c5fd">GATEWAY</text>
+    <text x="16" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#f8fafc">engine.mjs</text>
+    <text x="16" y="78" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">server.mjs · http.mjs</text>
+    <line x1="16" y1="92" x2="174" y2="92" stroke="#334155"/>
+    <text x="16" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Contract &amp; byte caps</text>
+    <text x="16" y="131" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Role-expanded queries</text>
+    <text x="16" y="150" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• 5-min snapshot cache</text>
+  </g>
+
+  <!-- Step 3: Sources (3 stacked) -->
+  <g transform="translate(466, 94)">
+    <title>Live site search, pagination, SSRF guard, and origin-scoped cookie jars</title>
+    <rect width="205" height="62" rx="12" fill="url(#cardbg)" stroke="#f59e0b" stroke-opacity="0.7" stroke-width="1.3"/>
+    <text x="16" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#fcd34d">network.mjs</text>
+    <text x="16" y="45" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">SSRF guard · Cookie isolation</text>
+  </g>
+  <g transform="translate(466, 168)">
+    <title>Disposable same-origin Playwright browser for HTTP 200 JS shells and shadow DOM</title>
+    <rect width="205" height="62" rx="12" fill="url(#cardbg)" stroke="#a78bfa" stroke-opacity="0.75" stroke-width="1.3"/>
+    <text x="16" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#c4b5fd">playwright-core</text>
+    <text x="16" y="45" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">JS shell &amp; shadow-DOM render</text>
+  </g>
+  <g transform="translate(466, 242)">
+    <title>Curated public index (94 documents) and optional opt-in Tavily adapter</title>
+    <rect width="205" height="62" rx="12" fill="url(#cardbg)" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.3"/>
+    <text x="16" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#7dd3fc">public.json / Tavily</text>
+    <text x="16" y="45" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">94 indexed docs · opt-in search</text>
+  </g>
+
+  <!-- Step 4: Extract + Temporal -->
+  <g transform="translate(718, 108)">
+    <title>HTML/PDF parsing, prompt-injection stripping, trust tiers, and effective-date resolution</title>
+    <rect width="208" height="164" rx="14" fill="url(#cardbg)" stroke="#ec4899" stroke-opacity="0.7" stroke-width="1.5"/>
+    <rect x="14" y="14" width="102" height="20" rx="10" fill="#9d174d" fill-opacity="0.35"/>
+    <text x="65" y="28" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#f9a8d4">PARSE &amp; DEFEND</text>
+    <text x="16" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#f8fafc">extract.mjs</text>
+    <text x="16" y="78" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">+ temporal.mjs</text>
+    <line x1="16" y1="92" x2="192" y2="92" stroke="#334155"/>
+    <text x="16" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Strip hidden / hostile text</text>
+    <text x="16" y="131" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Trust &amp; role ranking</text>
+    <text x="16" y="150" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Amendments &amp; as-of dates</text>
+  </g>
+
+  <!-- Step 5: Focus Output -->
+  <g transform="translate(970, 108)">
+    <title>focus.mjs cuts exact rows, court holdings, specs, and namesake passages — 220t median</title>
+    <rect width="194" height="164" rx="14" fill="url(#cardbg)" stroke="#34d399" stroke-width="1.8"/>
+    <rect x="14" y="14" width="90" height="20" rx="10" fill="#065f46" fill-opacity="0.5"/>
+    <text x="59" y="28" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#6ee7b7">SLICE OUTPUT</text>
+    <text x="16" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#34d399">focus.mjs</text>
+    <text x="16" y="78" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Exact evidence slices</text>
+    <line x1="16" y1="92" x2="178" y2="92" stroke="#334155"/>
+    <text x="16" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Rows + intact headers</text>
+    <text x="16" y="131" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#cbd5e1">• Exact opinion holdings</text>
+    <text x="16" y="150" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#6ee7b7" font-weight="700">• 220t median response</text>
+  </g>
+
+  <!-- Arrows -->
+  <line x1="186" y1="190" x2="226" y2="190" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="420" y1="158" x2="462" y2="125" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="420" y1="190" x2="462" y2="199" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="420" y1="222" x2="462" y2="273" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="671" y1="125" x2="714" y2="158" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="671" y1="199" x2="714" y2="190" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="671" y1="273" x2="714" y2="222" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="926" y1="190" x2="966" y2="190" stroke="#34d399" stroke-width="2.2" marker-end="url(#arrowG)"/>
+
+  <!-- Return Arrow -->
+  <path d="M 1067 272 L 1067 340 L 111 340 L 111 258" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowG)"/>
+  <rect x="440" y="325" width="320" height="28" rx="14" fill="#064e3b" stroke="#34d399" stroke-opacity="0.55"/>
+  <text x="600" y="343.5" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#a7f3d0">Compact Evidence · Trust Score · Date · Warnings</text>
+</svg>

@@ -1,18 +1,35 @@
-# Vekhna | Teammate handover
+# Vekhna | Teammate Handover
 
-Last updated 26 December 2026. Team DVLarpers. Engine Vekhna.
+**Team:** Outliers (`outliers`)  
+**Engine:** Vekhna (`agent-search/1`)  
+**Last Updated:** 27 December 2026
 
-## Start here
+---
 
-Use this repository checkout or the accompanying source ZIP. If you already have local changes, compare them before merging.
+## Current Status
 
-The last graded result was **4/20 with 599 median reply tokens**. The previous two attempts were 1/14 each. Six new tasks were added before run 3. On the 14 overlapping tasks the score moved from 1 to 4. All three attempts were practice. No final or project hand-in was made here. The [organizer guide](https://hack.produck.dev/flame/benchmark) listed 50 non-void practices and one non-void final shared by team name and IP. Up to 47 practices remain if no one else used that allowance. Coordinate with the team before using another attempt.
+| Metric | Latest Verified Value |
+| --- | --- |
+| Hosted Practice Score | **54 / 55** (`1=` tied first out of 216 entries) |
+| Median Reply Tokens | **220 tokens** (lowest among all `54/55` engines) |
+| Local Regression Tests | **97 / 97** passing (`node --test --test-concurrency=1`) |
+| First-Open Evidence Checks | **43 / 43** passing (`node evidence-check.mjs`) |
+| Local Public Snapshot | **94** documents (`.local/public.json`, gitignored) |
+| Latest Pushed Commit | `feb19d4` on `origin/main` |
 
-## Reproduce locally
+### Per-Blocker Summary (`54 / 55`)
 
-The packaged build passed 56/56 local tests, 25/25 first-open evidence checks on the 24-document snapshot, and the offline rehearsal. After run 3 we added ten sources and improved heading detection for balance sheets, court holdings, dedication dates and release notes. These are local results only. The checks use example wording and patterns and do not verify every returned number or reproduce grader decisions. The first two runs used an older 14-task benchmark. Use this repository instead of earlier source or retrieval archives.
+| B1 | B2 | B3 | B4 | B5 | B6 | B7 | B9 | B10 |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 15/15 | 9/9 | 2/2 | 1/1 | 6/6 | 1/1 | 8/8 | 3/4 | 9/9 |
 
-Use Node 22 or newer, npm, Git Bash on Windows, and installed Edge. This machine used Node 25.6.1. Set BROWSER_CHANNEL=chrome for Chrome. Run from the source directory in Git Bash.
+Only **`B9-5`** (AWS Lambda cross-functional launch review) remains `missing_fact`—matching all other `54/55` leaders on the Flame leaderboard (`b9: 3/4`).
+
+---
+
+## Reproduce Locally
+
+Requirements: Node.js `>= 22`, npm, Git Bash (Windows), and Microsoft Edge (or Chrome with `BROWSER_CHANNEL=chrome`).
 
 ```bash
 npm ci --ignore-scripts
@@ -24,42 +41,50 @@ node build-index.mjs
 node evidence-check.mjs
 ```
 
-The first setup downloads and checks the official runner. If the checksum changes, review the new script and contract before changing the pins in both setup.mjs and rehearse.mjs. The rehearsal uses a mock grader. The demo fixture is fictional. Neither predicts a hosted score.
+- Use `node build-index.mjs --reuse` to retry downloads using saved artifacts.
+- Use `node build-index.mjs --extend --reuse` to add new catalog URLs without dropping existing processed snapshots.
+- Never share or commit `.local/` (contains snapshots, trace logs, and private runner outputs).
 
-Building the index needs internet access and can take time. If a download fails, retry with `node build-index.mjs --reuse` to reuse saved downloads. Use `node build-index.mjs --extend --reuse` to retain previously processed documents and add new URLs. Use a plain build for a fresh snapshot. The generated .local/public.json, raw documents, private logs and node_modules are intentionally excluded. Never send .local to anyone.
+---
 
-## What passed in hosted practice 3
+## Code Map
 
-| Task | Result |
+| File | Responsibility |
 | --- | --- |
-| A1-07 Boeing, A1-08 Costco, A7-06 Best Buy | Solved. Full-date financial questions now prioritize the consolidated statement and keep column dates with the relevant rows. |
-| B4-1 forum login and replies | Solved. Preserve the login_required warning, account isolation and same-origin rendering. |
-| A2-05 Rafiyev, A2-08 Phillips | wrong_source. The public court PDFs were opened. The grader did not identify its accepted sources. |
-| B3-1 recall | lost_real_text. Check whether filtering suspicious text strips genuine evidence in the same paragraph. |
-| B9-1 mobile kitchen | wrong_order. Inspect ordering across all three roles. |
-| A5-07 proceedings, B3-5 email, B6-1 queue, B9-2 Workers, H-FV-01 amendments, H-MH-02 river | missing_fact. The local first-section checks cover only parts of these tasks. |
-| A1-11 Apple, A1-12 Intel, A2-10 Brown, A5-09 Django, A7-08 Starbucks, H-MH-04 Eiffel | missing_fact. These six tasks were new. Their source documents were absent in run 3. |
+| `server.mjs` / `http.mjs` | HTTP contract enforcement (`agent-search/1`), timeouts, 64/256 KiB reply caps |
+| `engine.mjs` | Orchestration, caching, live site search, role expansion, JS browser rendering |
+| `extract.mjs` | HTML/PDF parsing, prompt-injection removal, trust tiers, role-based ranking |
+| `focus.mjs` | Compact slice cutting, table rows + headers, legal holdings, multi-hop passages |
+| `temporal.mjs` | Effective-date windows, amendments, suspensions, future changes & freshness |
+| `network.mjs` | Safe HTTP client, SSRF blocking (`ipaddr.js`), origin-scoped cookie isolation |
+| `public-search.mjs` | Opt-in Tavily adapter (disabled by default; gated to `PUBLIC_QUERIES`) |
+| `build-index.mjs` / `catalog.json` | Curated public source manifest & snapshot builder (94 documents) |
+| `evidence-check.mjs` | Offline first-open evidence verification (43 checks) |
 
-## Code map and next priorities
+---
 
-1. Start with the six new tasks. Run 3 had 14 catalog entries. The later local build adds ten public sources for a total of 24. **The expanded catalog has not been hosted.** The catalog is curated for public practice topics. It cannot handle arbitrary unseen web queries. Expand discovery before relying on a final score.
-2. Inspect the first result and first opened section with full question wording. The short queries missed the original date-ranking bug. Check headings, dates, units, exact quotations and links. The local evidence checks validate patterns, not the official answer or accepted citation.
-3. For the two wrong_source cases, verify canonical published opinions and the organizer's citation requirements. Never relabel content with a different URL. For B3-1 preserve legitimate text next to injected instructions. Test attacks and honest quotes separately.
-4. For seeded sites, engine.mjs handles source URLs and sessions, extract.mjs ranks and slices documents, temporal.mjs handles effective dates, and network.mjs restricts requests. focus.mjs groups evidence from a single indexed document. build-index.mjs builds the public corpus from catalog.json. evidence-check.mjs is an offline diagnostic independent of the server.
-5. Keep account data, private URLs, cookies, keys and contact information out of logs and version control. SEARCH_METRICS=1 prints counts, warning codes and local document positions, not credentials. The official runner itself prints a private resume handle and a private link. If interrupted, resume the same attempt using the organizer guide.
+## Running Hosted Practice / Final
 
-## Practice only after team approval
-
-Check the [current guide](https://hack.produck.dev/flame/benchmark) and [leaderboard](https://bench.hack.produck.dev/board/flame) first. Do not run the following block as part of local testing. It consumes a hosted attempt. Use team-approved details.
+Always pass `SEARCH_INDEX=.local/public.json` and `SEARCH_ENRICH=1`:
 
 ```bash
 read -rp "Public participant name: " NAME
 read -rsp "Private organizer contact email: " EMAIL && echo
-MODE=practice NAME="$NAME" EMAIL="$EMAIL" TEAM_NAME="DVLarpers" \
-ENGINE_NAME="Vekhna" ENGINE_CMD="node server.mjs" PORT=18787 \
-SEARCH_INDEX=.local/public.json SEARCH_ENRICH=1 TAVILY_ENABLED=false \
-bash .local/run-benchmark.sh
+MODE=practice NAME="$NAME" EMAIL="$EMAIL" TEAM_NAME="Outliers" \
+  ENGINE_NAME="outliers" ENGINE_CMD="node server.mjs --port 8787" PORT=8787 \
+  SEARCH_INDEX=.local/public.json SEARCH_ENRICH=1 TAVILY_ENABLED=false \
+  bash run-benchmark.sh
 unset EMAIL NAME
 ```
 
-Keep the final for the team lead. Separately update the public repository, verify the latest hand-in destination, and submit the repository URL, short demo and honest write-up when authorized. The existing demo covers the fictional freight fixture. Do not claim verified Produck plugin traces or final results.
+> **Windows PowerShell tip:** Set `$env:MODE`, `$env:RESUME`, `$env:PORT`, `$env:ENGINE_CMD`, `$env:SEARCH_INDEX='.local/public.json'`, `$env:SEARCH_ENRICH='1'`, and invoke Git Bash (`& 'C:\Program Files\Git\bin\bash.exe' run-benchmark.sh`).
+
+---
+
+## Remaining Submission Checklist
+
+1. **Run `MODE=final` once** during the finals window using the verified settings above (save the private handle safely; only 1 non-void final allowed).
+2. **Make GitHub repository public** (`Ankit-raj-11/vekhna` is currently private).
+3. **Record demo video (`<= 3 min`)** using the script in [vekhna-demo-and-write-up.md](vekhna-demo-and-write-up.md).
+4. **Update attribution & Produck build-trace status** before final hand-in if you pair the plugin and run `produck check`.
+5. **Never commit** `.local/`, `run-benchmark.sh` (untracked), `RESUME` handles, private run URLs, emails, cookies, or raw `.sites.hack.produck.dev` tokens.

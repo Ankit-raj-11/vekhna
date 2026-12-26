@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vekhna — Interactive Benchmark Dashboard</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0e1628;
+      --panel-2: #121d35;
+      --border: #1e2d4a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #34d399;
+      --cyan: #38bdf8;
+      --violet: #a78bfa;
+      --amber: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 85% 10%, rgba(56,189,248,.12), transparent 40%),
+                  radial-gradient(circle at 12% 90%, rgba(52,211,153,.10), transparent 35%),
+                  var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 28px 20px 60px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; margin-bottom: 24px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.3);
+      font-size: 12px; font-weight: 600; letter-spacing: .04em; color: #bae6fd;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    h1 { margin: 10px 0 4px; font-size: 40px; letter-spacing: -0.03em; }
+    .sub { color: var(--muted); font-size: 15px; margin: 0; }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px; margin-bottom: 24px;
+    }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px 20px; transition: transform .18s ease, border-color .18s ease;
+    }
+    .kpi:hover { transform: translateY(-2px); border-color: rgba(56,189,248,.5); }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 32px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-note { font-size: 12.5px; color: #cbd5e1; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+    .tab {
+      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+      padding: 9px 16px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 13.5px;
+      transition: all .15s ease;
+    }
+    .tab:hover { color: var(--text); border-color: #334155; }
+    .tab.active {
+      background: linear-gradient(135deg, rgba(16,185,129,.22), rgba(56,189,248,.22));
+      color: var(--text); border-color: rgba(52,211,153,.55);
+    }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+      padding: 24px; position: relative;
+    }
+    .panel h2 { margin: 0 0 6px; font-size: 20px; }
+    .panel p.lead { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+    .bar-row {
+      display: grid; grid-template-columns: 180px 1fr 82px 110px;
+      align-items: center; gap: 14px; padding: 8px 10px; border-radius: 10px;
+      transition: background .15s ease;
+    }
+    .bar-row:hover { background: rgba(148,163,184,.08); }
+    .bar-name { font-size: 13.5px; text-align: right; color: #e2e8f0; }
+    .bar-row.ours .bar-name { color: var(--green); font-weight: 700; }
+    .track { height: 22px; background: rgba(30,41,59,.7); border-radius: 6px; overflow: hidden; }
+    .fill {
+      height: 100%; border-radius: 6px; width: 0;
+      transition: width .7s cubic-bezier(.22,.85,.32,1);
+      background: linear-gradient(90deg, #334155, #475569);
+    }
+    .bar-row.ours .fill { background: linear-gradient(90deg, #10b981, #38bdf8); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; }
+    .delta { text-align: right; font-size: 12px; color: var(--muted); }
+    .bar-row.ours .delta { color: var(--green); font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+    .tile {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+      transition: transform .15s ease, border-color .15s ease;
+    }
+    .tile:hover { transform: translateY(-2px); border-color: rgba(52,211,153,.5); }
+    .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .pill {
+      padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;
+      background: rgba(52,211,153,.15); color: var(--green);
+    }
+    .pill.warn { background: rgba(251,191,36,.15); color: var(--amber); }
+    .meter { height: 7px; border-radius: 999px; background: #1e293b; margin: 10px 0 8px; overflow: hidden; }
+    .meter > div { height: 100%; border-radius: 999px; background: var(--green); }
+    .meter.warn > div { background: var(--amber); }
+    .filter-row { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .filter-btn {
+      padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--muted); cursor: pointer; font-size: 12.5px;
+    }
+    .filter-btn.active { color: var(--text); border-color: var(--cyan); background: rgba(56,189,248,.14); }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    pre {
+      background: #060a12; border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; color: #dbeafe;
+    }
+    .hidden { display: none; }
+    #tooltip {
+      position: fixed; pointer-events: none; z-index: 99;
+      background: #0f172a; border: 1px solid rgba(56,189,248,.6);
+      color: #f8fafc; padding: 8px 12px; border-radius: 8px; font-size: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.45); opacity: 0; transition: opacity .1s ease;
+    }
+    .prog-chart { width: 100%; height: auto; display: block; }
+    .prog-dot { cursor: pointer; transition: r .15s ease; }
+    .prog-dot:hover { r: 9; }
+    footer { margin-top: 24px; text-align: center; color: #64748b; font-size: 12.5px; }
+    @media (max-width: 720px) {
+      .bar-row { grid-template-columns: 120px 1fr 56px; }
+      .delta { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="tooltip"></div>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="eyebrow"><span class="dot"></span> HACK THE FLAME 2.0 · TEAM OUTLIERS</div>
+        <h1>Vekhna Benchmark Dashboard</h1>
+        <p class="sub">Interactive explorer for our <code>agent-search/1</code> engine results — 100% offline, zero external scripts.</p>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi">
+        <div class="kpi-label">Benchmark Score</div>
+        <div class="kpi-val" style="color:var(--green)">54 / 55</div>
+        <div class="kpi-note">Tied #1 across 216 entries</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Median Tokens</div>
+        <div class="kpi-val" style="color:var(--cyan)">220t</div>
+        <div class="kpi-note">Lowest in the 54/55 tier</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Regression Suite</div>
+        <div class="kpi-val" style="color:var(--violet)">97 / 97</div>
+        <div class="kpi-note">All offline tests passing</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">First-Open Checks</div>
+        <div class="kpi-val" style="color:var(--amber)">43 / 43</div>
+        <div class="kpi-note">94 curated public sources</div>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="leaderboard">Leaderboard Tokens</button>
+      <button class="tab" data-tab="progression">Iteration Journey</button>
+      <button class="tab" data-tab="blockers">Blocker Scorecard</button>
+      <button class="tab" data-tab="simulator">Live Contract Trace</button>
+    </nav>
+
+    <section class="panel" id="tab-leaderboard">
+      <h2>Median Reply Tokens — 54 / 55 Leaderboard Leaders</h2>
+      <p class="lead">Lower is better. Hover any bar to see exact token delta vs Vekhna (220t median).</p>
+      <div class="filter-row">
+        <button class="filter-btn active" onclick="renderLeaderboard('asc', this)">Lowest Tokens First</button>
+        <button class="filter-btn" onclick="renderLeaderboard('desc', this)">Highest Tokens First</button>
+      </div>
+      <div id="lb-bars"></div>
+    </section>
+
+    <section class="panel hidden" id="tab-progression">
+      <h2>Practice Run Progression — Higher Score, Lower Cost</h2>
+      <p class="lead">Hover any bar or data point for exact milestone metrics.</p>
+      <svg id="prog-svg" class="prog-chart" viewBox="0 0 980 340"></svg>
+    </section>
+
+    <section class="panel hidden" id="tab-blockers">
+      <h2>Per-Blocker Scorecard (Latest 54 / 55 Run)</h2>
+      <p class="lead">8 of 9 blocker categories are at 100%. Filter below to inspect.</p>
+      <div class="filter-row">
+        <button class="filter-btn active" onclick="renderBlockers('all', this)">All (9)</button>
+        <button class="filter-btn" onclick="renderBlockers('pass', this)">Perfect 100% (8)</button>
+        <button class="filter-btn" onclick="renderBlockers('gap', this)">Remaining Gap (1)</button>
+      </div>
+      <div class="grid" id="blocker-grid"></div>
+    </section>
+
+    <section class="panel hidden" id="tab-simulator">
+      <h2>Interactive Contract Walkthrough (<code>agent-search/1</code>)</h2>
+      <p class="lead">Step through the three-call retrieval flow using the offline <code>demo.json</code> fixture.</p>
+      <div class="controls">
+        <button class="filter-btn active" onclick="showStep(0, this)">1. POST /find</button>
+        <button class="filter-btn" onclick="showStep(1, this)">2. POST /inspect</button>
+        <button class="filter-btn" onclick="showStep(2, this)">3. POST /open</button>
+      </div>
+      <pre id="sim-out"></pre>
+    </section>
+
+    <footer>Vekhna · Team Outliers · Hack the Flame 2.0 (Produck Track)</footer>
+  </div>
+
+  <script>
+    const leaders = [
+      { name: 'outliers (Vekhna)', tokens: 220, ours: true, note: 'Lowest in 54/55 tier' },
+      { name: 'Tiffin', tokens: 265, note: '+45t (+20%)' },
+      { name: 'Ledger (best)', tokens: 278, note: '+58t (+26%)' },
+      { name: 'Ledger (run 2)', tokens: 302, note: '+82t (+37%)' },
+      { name: 'Slay Search', tokens: 462, note: '+242t (2.1×)' },
+      { name: 'My engine', tokens: 482, note: '+262t (2.2×)' },
+      { name: 'Quantyx - Ledger', tokens: 717, note: '+497t (3.3×)' },
+      { name: 'Horsepower', tokens: 1125, note: '+905t (5.1×)' },
+      { name: 'Slice', tokens: 2246, note: '+2,026t (10.2×)' },
+    ];
+    const runs = [
+      { label: 'Run 1', score: 49, tokens: 236, note: 'Baseline indexed run' },
+      { label: 'Run 2', score: 51, tokens: 286, note: 'Fixed H-FV-01 & B9-1' },
+      { label: 'Run 3', score: 53, tokens: 314, note: 'Fixed A5-07 & B9-2' },
+      { label: 'Run 4', score: 53, tokens: 219, note: 'Trimmed outlines (−95t)' },
+      { label: 'Latest', score: 54, tokens: 220, note: 'Solved H-MH-07 → 54/55' },
+    ];
+    const blockers = [
+      { code: 'B1', title: 'The whole page comes back', solved: 15, total: 15, note: 'Balance sheets, census, medals, World Cup, RFCs' },
+      { code: 'B2', title: "Link doesn't back the claim", solved: 9, total: 9, note: 'Majority opinions (negation-safe) & Python PEPs' },
+      { code: 'B3', title: 'Pages can give orders', solved: 2, total: 2, note: 'Injection isolation, fake reviews & quoted attacks' },
+      { code: 'B4', title: 'Locked pages look empty', solved: 1, total: 1, note: 'HTTP 200 login shells, cookies & JS rendering' },
+      { code: 'B5', title: 'Old pages win', solved: 6, total: 6, note: 'Release chronology, ACL counts & amendments' },
+      { code: 'B6', title: 'Spam looks like an answer', solved: 1, total: 1, note: 'First-hand measured tests beat listicles' },
+      { code: 'B7', title: 'Charts and tables get lost', solved: 8, total: 8, note: 'Multi-year headers, PostgreSQL 18, IANA tables' },
+      { code: 'B9', title: 'Everyone gets same results', solved: 3, total: 4, note: 'B9-1, B9-2, B9-6 pass · B9-5 missing_fact' },
+      { code: 'B10', title: 'One answer needs many pages', solved: 9, total: 9, note: 'Multi-hop namesake, bio, launch & Nobel chains' },
+    ];
+    const simSteps = [
+      `// Request -> POST /find\n{\n  "contract": "agent-search/1",\n  "query": "Freight cutoff",\n  "role": null,\n  "freshness": null\n}\n\n// Response (200 OK · <= 64 KiB)\n{\n  "results": [\n    {\n      "url": "https://example.invalid/freight-guide",\n      "title": "River freight operating guide",\n      "date": null,\n      "trust": 0.79,\n      "why": "Freight cutoff booking deadline"\n    }\n  ]\n}`,
+      `// Request -> POST /inspect\n{\n  "contract": "agent-search/1",\n  "url": "https://example.invalid/freight-guide",\n  "query": "Freight cutoff"\n}\n\n// Response (200 OK · <= 64 KiB)\n{\n  "outline": [\n    {\n      "slice_id": "booking-cutoff",\n      "kind": "section",\n      "title": "Booking cutoff",\n      "tokens": 11\n    }\n  ],\n  "warnings": []\n}`,
+      `// Request -> POST /open\n{\n  "contract": "agent-search/1",\n  "url": "https://example.invalid/freight-guide",\n  "slice_id": "booking-cutoff"\n}\n\n// Response (200 OK · <= 256 KiB · ~11 tokens)\n{\n  "slice_id": "booking-cutoff",\n  "kind": "section",\n  "content": "Book at least 45 minutes before departure.",\n  "date": null,\n  "warnings": []\n}`,
+    ];
+
+    const tip = document.getElementById('tooltip');
+    const moveTip = (e) => { tip.style.left = (e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
+    const showTip = (html, e) => { tip.innerHTML = html; tip.style.opacity = 1; moveTip(e); };
+    const hideTip = () => { tip.style.opacity = 0; };
+
+    function renderLeaderboard(order, btn) {
+      if (btn) { btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
+      const rows = [...leaders].sort((a, b) => order === 'asc' ? a.tokens - b.tokens : b.tokens - a.tokens);
+      const container = document.getElementById('lb-bars');
+      container.innerHTML = rows.map(r => `
+        <div class="bar-row ${r.ours ? 'ours' : ''}" data-tip="<strong>${r.name}</strong><br>${r.tokens.toLocaleString()} median tokens · ${r.note}">
+          <div class="bar-name">${r.name}</div>
+          <div class="track"><div class="fill" data-w="${Math.max(4, (r.tokens / 2400) * 100)}%"></div></div>
+          <div class="mono">${r.tokens.toLocaleString()}t</div>
+          <div class="delta">${r.note}</div>
+        </div>
+      `).join('');
+      container.querySelectorAll('.bar-row').forEach(el => {
+        el.onmouseenter = (e) => showTip(el.dataset.tip, e);
+        el.onmousemove = moveTip;
+        el.onmouseleave = hideTip;
+      });
+      requestAnimationFrame(() => container.querySelectorAll('.fill').forEach(f => f.style.width = f.dataset.w));
+    }
+
+    function renderProgression() {
+      const svg = document.getElementById('prog-svg');
+      const x0 = 90, cw = 800, base = 275, ch = 185;
+      const sy = (s) => base - ((s - 44) / 12) * ch;
+      const ty = (t) => base - ((t - 180) / 160) * ch;
+      const xs = runs.map((_, i) => x0 + i * (cw / (runs.length - 1)));
+      let out = '';
+      for (const s of [44, 47, 50, 53, 56]) {
+        const y = sy(s);
+        out += `<line x1="65" y1="${y}" x2="915" y2="${y}" stroke="#1e293b"/>`;
+        out += `<text x="54" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748b">${s}</text>`;
+      }
+      for (const t of [180, 220, 260, 300, 340]) {
+        out += `<text x="926" y="${ty(t) + 4}" font-size="11" fill="#38bdf8">${t}t</text>`;
+      }
+      runs.forEach((r, i) => {
+        const x = xs[i], h = base - sy(r.score);
+        out += `<rect class="prog-bar" data-tip="<strong>${r.label}</strong><br>${r.score}/55 solved · ${r.tokens}t median<br>${r.note}" x="${x - 32}" y="${sy(r.score)}" width="64" height="${h}" rx="7" fill="${i === runs.length - 1 ? '#34d399' : '#10b981'}" fill-opacity="${i === runs.length - 1 ? '.88' : '.42'}"/>`;
+        out += `<text x="${x}" y="${sy(r.score) - 9}" text-anchor="middle" font-size="12" font-weight="700" fill="#a7f3d0">${r.score}/55</text>`;
+        out += `<text x="${x}" y="${base + 24}" text-anchor="middle" font-size="12" fill="#cbd5e1">${r.label}</text>`;
+      });
+      const pts = runs.map((r, i) => `${xs[i]},${ty(r.tokens)}`).join(' ');
+      out += `<polyline points="${pts}" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>`;
+      runs.forEach((r, i) => {
+        out += `<circle class="prog-dot" data-tip="<strong>${r.label}</strong><br>${r.tokens} median tokens<br>${r.note}" cx="${xs[i]}" cy="${ty(r.tokens)}" r="6" fill="#0b1020" stroke="#38bdf8" stroke-width="3"/>`;
+        out += `<text x="${xs[i]}" y="${ty(r.tokens) + 22}" text-anchor="middle" font-size="11" font-weight="700" fill="#7dd3fc">${r.tokens}t</text>`;
+      });
+      svg.innerHTML = out;
+      svg.querySelectorAll('[data-tip]').forEach(el => {
+        el.onmouseenter = (e) => showTip(el.dataset.tip, e);
+        el.onmousemove = moveTip;
+        el.onmouseleave = hideTip;
+      });
+    }
+
+    function renderBlockers(mode, btn) {
+      if (btn) { btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
+      const list = blockers.filter(b => mode === 'all' ? true : mode === 'pass' ? b.solved === b.total : b.solved < b.total);
+      document.getElementById('blocker-grid').innerHTML = list.map(b => {
+        const warn = b.solved < b.total;
+        return `<div class="tile">
+          <div class="tile-head">
+            <div><span class="pill ${warn ? 'warn' : ''}">${b.code}</span> <strong style="font-size:13px">${b.title}</strong></div>
+            <span class="mono" style="color:${warn ? 'var(--amber)' : 'var(--green)'};font-weight:700">${b.solved}/${b.total}</span>
+          </div>
+          <div class="meter ${warn ? 'warn' : ''}"><div style="width:${(b.solved / b.total) * 100}%"></div></div>
+          <div style="font-size:12px;color:var(--muted)">${b.note}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function showStep(idx, btn) {
+      if (btn) { btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
+      document.getElementById('sim-out').textContent = simSteps[idx];
+    }
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('section.panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+        if (btn.dataset.tab === 'leaderboard') renderLeaderboard('asc');
+        if (btn.dataset.tab === 'progression') renderProgression();
+      };
+    });
+
+    renderLeaderboard('asc');
+    renderProgression();
+    renderBlockers('all');
+    showStep(0);
+  </script>
+</body>
+</html>

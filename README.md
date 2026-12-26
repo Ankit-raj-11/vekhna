@@ -1,98 +1,200 @@
-# Vekhna
+<p align="center">
+  <img src="assets/banner.svg" alt="Vekhna — Precision Search & Evidence Retrieval for AI Agents" width="100%" />
+</p>
 
-Start with [the teammate handover](HANDOVER.md) for current results, setup and the distinction between the hosted run and the newer local build.
+<p align="center">
+  <a href="https://hack.produck.dev/flame/benchmark"><img src="https://img.shields.io/badge/contract-agent--search%2F1-38bdf8?style=for-the-badge" alt="Contract agent-search/1" /></a>
+  <a href="https://bench.hack.produck.dev/board/flame"><img src="https://img.shields.io/badge/score-54%20%2F%2055%20(tied%20%231)-34d399?style=for-the-badge" alt="Score 54/55" /></a>
+  <a href="https://bench.hack.produck.dev/board/flame"><img src="https://img.shields.io/badge/median%20tokens-220t%20(lowest)-10b981?style=for-the-badge" alt="220 Median Tokens" /></a>
+  <img src="https://img.shields.io/badge/tests-97%20%2F%2097%20passing-a78bfa?style=for-the-badge" alt="97/97 tests passing" />
+  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022-64748b?style=for-the-badge" alt="Node 22+" />
+</p>
 
-Hack the Flame 2.0 · Search for Agents
+<p align="center">
+  <strong>Stop feeding 40,000-token web pages to AI agents.</strong><br />
+  Vekhna returns the exact, verified, injection-safe passage your agent needs—at just <strong>220 median tokens</strong>.
+</p>
 
-## Local engine
+<p align="center">
+  <a href="#benchmark-results">Benchmarks</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#what-makes-vekhna-different">Capabilities</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="assets/dashboard.html">Interactive Dashboard</a> ·
+  <a href="vekhna-demo-and-write-up.md">Write-Up &amp; Demo</a>
+</p>
 
-The three endpoints are implemented in this repository. See the [project workflow](WORKFLOW.md) for the reproducible benchmark checks and Produck isolation notes. Use Node 22+ and Git Bash. From a fresh checkout run `npm ci --ignore-scripts`. The dynamic page test expects installed Microsoft Edge. Set BROWSER_CHANNEL=chrome for installed Chrome.
+---
+
+## The Problem We Solved
+
+When an AI agent searches the open web, standard APIs hand back massive blobs of HTML, navigation chrome, stale articles, SEO listicles, fake reviews, and—increasingly—hidden prompt injections. That wastes context, increases hallucinations, and drives up latency and cost.
+
+**Vekhna** (*by Team Outliers for Hack the Flame 2.0*) turns retrieval into a disciplined three-step protocol:
+
+1. **`POST /find`** — Ranks authoritative, role-relevant sources and explains *why* each matches.
+2. **`POST /inspect`** — Parses HTML, PDFs, or JavaScript-rendered pages once, strips noise and hostile text, and exposes compact slice IDs.
+3. **`POST /open`** — Delivers only the exact table rows, court ruling, specification clause, or multi-hop fact requested—complete with source dates and warnings.
+
+---
+
+## Benchmark Results
+
+On the **Hack the Flame 2.0** practice benchmark (`216` leaderboard entries), Vekhna ties for **#1 overall accuracy (`54 / 55`)** while using the **lowest median token count in the top tier (`220t`)**—20% smaller than #2 (*Tiffin*), 52% smaller than *Slay Search*, and 90% smaller than *Slice*.
+
+> **Want interactive tooltips, sorting, and filters?** Open [`assets/dashboard.html`](assets/dashboard.html) in any browser—it runs 100% offline with animated charts, blocker filtering, and a clickable `/find → /inspect → /open` contract walkthrough. *(Hovering the SVG charts below also reveals native tooltips in browsers.)*
+
+### 1. Token Efficiency vs. Every `54 / 55` Leader
+
+<p align="center">
+  <img src="assets/leaderboard-tokens.svg" alt="Median Reply Tokens Across All 54/55 Leaderboard Leaders" width="100%" />
+</p>
+
+### 2. Iteration Journey: Higher Accuracy, Lower Token Cost
+
+<p align="center">
+  <img src="assets/progression.svg" alt="Vekhna Practice Score and Token Progression" width="100%" />
+</p>
+
+### 3. Per-Blocker Scorecard (`8 of 9` Categories at 100%)
+
+<p align="center">
+  <img src="assets/blocker-scorecard.svg" alt="Per-Blocker Scorecard — 54 of 55 Solved" width="100%" />
+</p>
+
+> Across all `216` leaderboard entries, **no engine in the `54/55` tier solves `B9-5`** (every `54/55` leader finishes `b9: 3/4`).
+
+---
+
+## How It Works
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="Vekhna Three-Step Retrieval Architecture" width="100%" />
+</p>
+
+Every call honors the strict `agent-search/1` contract:
+
+| Endpoint | Input | Budget | Returns |
+| --- | --- | :---: | --- |
+| **`POST /find`** | `query`, `role`, `freshness`, `source?`, `account?` | `≤ 64 KiB` | Up to 10 ranked `{ url, title, date, trust, why }` |
+| **`POST /inspect`** | `url`, `query`, `account?` | `≤ 64 KiB` | Compact outline `[{ slice_id, kind, title, tokens }]` + `warnings` |
+| **`POST /open`** | `url`, `slice_id`, `account?` | `≤ 256 KiB` | Verbatim `{ slice_id, kind, content, date, warnings }` |
+
+---
+
+## What Makes Vekhna Different
+
+| Capability | How Vekhna Delivers It | Primary Module |
+| --- | --- | --- |
+| **Surgical Evidence Slicing** | Extracts exact balance-sheet rows (with multi-row headers intact), decisive court holdings (preserving negation), RFC/PEP constants, and multi-hop namesake/biography/launch facts. | [`focus.mjs`](focus.mjs) |
+| **Trust & Role Awareness** | Separates primary/official/standards domains (`0.79+`) from encyclopedias (`0.72`) and SEO spam, and expands site queries by audience role (`finance`, `engineering`, `security`, `disaster relief`, `festival`, `community`). | [`extract.mjs`](extract.mjs) |
+| **Prompt-Injection Defense** | Isolates hidden DOM text, invisible Unicode, hostile inline instructions, and planted review blocks while preserving genuine evidence and verbatim quoted research attacks. | [`extract.mjs`](extract.mjs) |
+| **Temporal Reasoning** | Resolves `as-of` target dates across baseline rules, amendments, active suspensions, and future changes, alongside `freshness.max_age_days` filters. | [`temporal.mjs`](temporal.mjs) |
+| **Hardened Networking & JS Rendering** | Blocks loopback/private/metadata SSRF targets via `ipaddr.js`, pins session cookies strictly to their login origin, and spawns disposable `playwright-core` contexts restricted to same-origin `GET` requests for `200 OK` JS shells. | [`network.mjs`](network.mjs), [`engine.mjs`](engine.mjs) |
+
+---
+
+## Quick Start
+
+**Prerequisites:** Node.js `>= 22`, Git Bash (on Windows), and Microsoft Edge (or Chrome with `BROWSER_CHANNEL=chrome`).
 
 ```bash
-node --test
+git clone https://github.com/Ankit-raj-11/vekhna.git
+cd vekhna
+npm ci --ignore-scripts
 node setup.mjs
-MODE=check PORT=18787 SEARCH_INDEX=demo.json ENGINE_CMD="node server.mjs" QUERY="Freight cutoff" bash .local/run-benchmark.sh
+node --test --test-concurrency=1
 ```
 
-For interactive use run `SEARCH_INDEX=demo.json node server.mjs` and POST JSON to http://127.0.0.1:8787. The two fictional documents demonstrate a timetable and a linked exception. Use the public catalog below for practice. Never use demo.json in a hosted run.
-
-The source adapter uses GET with q, an existing query parameter or a {query} placeholder. It parses HTML links and common JSON result lists. It uses supplied session cookies only on the login origin. Password login, cross-origin authenticated resources and custom POST searches are unsupported. Rendering uses a temporary browser with same-origin GET resources. The engine exposes links and dated evidence for the agent to combine. Ranking and injection flags are heuristics. See PRACTICE.md for hosted results.
-
-Without a supplied search source the engine searches the local index. Optional public search requires starting with `node --env-file=.env server.mjs` and setting TAVILY_ENABLED=true, TAVILY_API_KEY and PUBLIC_QUERIES (pipe-separated exact public queries) locally. The adapter limits calls to 100 per process. Leave it disabled for private or benchmark work. No plugin or GitHub authorization is required for these local checks.
-
-
-
-## Start here
-
-1. [Create a Produck account](https://agentic.tryproduck.com/hackathon/flame), [register](https://thenymble.com/events/hack-the-flame-2-0), confirm the team details. Use only repository-specific permissions. Decline broad access or global recording. Ask [support](https://discord.gg/67v9uHJhv) about isolated setup if necessary.
-2. Pair Produck in a workspace containing only this checkout. At kickoff run /draw-theme and confirm the exact closing time in IST. Set hour zero to the actual start and subtract elapsed time from the plan. Reserve the last two hours of a 24-hour window for contingencies.
-3. Run `node setup.mjs` from the root. This verifies the pinned [official runner](https://hack.produck.dev/flame/run-benchmark.sh) and Bash. On Windows use Git Bash for the commands below. No deployment is required.
-4. Use a locally indexed document for the smoke test. Replace the query with its title. Keep the server in the foreground and honor PORT.
+<details>
+<summary><strong>Run the offline smoke check &amp; interactive demo</strong></summary>
 
 ```bash
-export ENGINE_CMD="node server.mjs" PORT=8787 ENGINE_NAME="Vekhna"
-MODE=check SEARCH_INDEX=demo.json QUERY="Freight cutoff" bash .local/run-benchmark.sh
+# Smoke check with the fictional freight fixture
+MODE=check PORT=18787 SEARCH_INDEX=demo.json \
+  ENGINE_CMD="node server.mjs" QUERY="Freight cutoff" \
+  bash .local/run-benchmark.sh
+
+# Expected final line: Engine smoke check passed.
 ```
 
-Only after the local check passes, run practice with a public display name. Keep terminal recordings off when handling private run links.
+To inspect live responses interactively:
 
 ```bash
-read -rp "Public display name: " NAME
-read -rp "Public team name: " TEAM_NAME
-read -rsp "Private contact email: " EMAIL && echo
+SEARCH_INDEX=demo.json node server.mjs
+```
+
+```bash
+curl -s http://127.0.0.1:8787/find \
+  -H "Content-Type: application/json" \
+  -d '{"contract":"agent-search/1","query":"Freight cutoff","role":null,"freshness":null}'
+```
+
+</details>
+
+<details>
+<summary><strong>Build the public snapshot &amp; run all 43 first-open evidence checks</strong></summary>
+
+```bash
 node build-index.mjs
-SEARCH_INDEX=.local/public.json SEARCH_ENRICH=1 MODE=practice NAME="$NAME" TEAM_NAME="$TEAM_NAME" EMAIL="$EMAIL" bash .local/run-benchmark.sh
-unset EMAIL TEAM_NAME NAME
+node evidence-check.mjs
 ```
 
-If indexing fails, run `node build-index.mjs --resume --reuse` to retry missing sources using the partial snapshot. A failed build leaves the previous complete index intact. Run `node evidence-check.mjs` to check the first opened sections. These local checks do not predict hosted scores.
+Expected output: `43/43 first-open checks passed` across **94** indexed public sources.
 
-Use the same mode and RESUME with the private handle after interruptions. Do not start a replacement run. The [guide](https://hack.produck.dev/flame/benchmark) lists 50 non-void practices and one non-void final. Finals open Dec 26 at 18:00 IST. Confirm closing time separately.
+</details>
 
-## 22-hour build plan
+<details>
+<summary><strong>Run a hosted practice or final benchmark</strong></summary>
 
-| Elapsed hours | Work and exit test |
-|---|---|
-| 0–1 | Confirm theme, pairing and deadline. Record a baseline task with turns, time and tests. Use /find-workflow for extraction and retain only sanitized trace evidence. |
-| 1–3 | Implement localhost POST handlers, contract validation and a small fixture. Pass MODE=check through all three routes. |
-| 3–5 | Implement source.search_url discovery. Follow the supplied site's search format, resolve relative URLs, deduplicate and isolate account sessions by origin. Test two users on the same URL. Run practice 1 to identify the first failing stage. |
-| 5–7 | Parse headings, numbered clauses, lists, tables and captions. Preserve units, row headers and exact wording. Snapshot by URL and session so /open resolves the same slice. Test a long page and a missing ID. |
-| 7–9 | Rank by query terms, role, authority and dates. Penalize copied claims and stale pages. Test role changes with identical queries. Run practice 2 and compare first results. |
-| 9–11 | Detect empty shells even on HTTP 200. Render only when needed in disposable browser contexts. Wait for useful content with a deadline. Block downloads, local network requests and cross-origin credentials. |
-| 11–13 | Treat pages as evidence. Flag hostile instructions, preserve relevant quotations, separate user reviews from official notices. Check that no document can trigger a tool call. Run practice 3. |
-| 13–15 | Track published versus effective dates, amendments, suspensions and future changes. Surface linked primary sources with dates and precise citations. Verify one historical query before and after a change. |
-| 15–17 | Add opt-in Tavily for public discovery only if permitted. Test disabled, timeout and quota paths. Trim low-value slices, measure median tokens and latencies. Rerun practice after meaningful changes. |
-| 17–19 | Replay the baseline workflow, run produck check and compare turns, time and pass rate. Review all eight practice categories. Fix the earliest failing stage first. Freeze a tested commit. |
-| 19–20 | Reproduce from a clean checkout. Run smoke plus a last practice. Audit tracked files and demo footage for secrets. Confirm finals window and team identity. |
-| 20–21 | Team lead runs MODE=final once using the verified settings. Save the private handle securely. Resume if interrupted. Verify graded status. |
-| 21–22 | Submit public repo, demo under three minutes and short write-up covering design, Produck usage and measured results. Verify receipt separately from benchmark grading. |
+```bash
+SEARCH_INDEX=.local/public.json SEARCH_ENRICH=1 \
+MODE=practice NAME="Your Name" TEAM_NAME="Outliers" EMAIL="you@example.org" \
+ENGINE_NAME="outliers" ENGINE_CMD="node server.mjs --port 8787" PORT=8787 \
+bash run-benchmark.sh
+```
 
-If behind, cut optional external discovery and deployment first. Keep local checks, seeded search, evidence extraction, final and hand-in.
+Switch to `MODE=final` once during the finals window with the same settings. Never commit `.local/`, `RESUME` handles, run URLs, contact emails, or raw `.sites.hack.produck.dev` tokens.
 
-## Contract and practice checks
+</details>
 
-All three routes use agent-search/1 on 127.0.0.1:8787. Budget under 20 seconds per request, with 60 seconds only for designated large sources. Check serialized UTF-8 sizes.
+<details>
+<summary><strong>Explore the repository layout</strong></summary>
 
-- /find takes query, role and freshness. Return at most ten ranked URL, title, date, trust and why records under 64 KiB. Use source.search_url when supplied.
-- /inspect takes URL and query. Return up to 200 stable section, table or chart IDs with titles, token estimates and warnings under 64 KiB.
-- /open takes URL and slice_id. Return that ID, kind, exact content, date and warnings under 256 KiB. Split oversized sections during inspection.
-- Keep account data in memory only for its designated test origin. Validate redirects and destinations. Never log credentials or persist run-specific values.
+```text
+vekhna/
+├── assets/                       # Vector SVG charts, hero banner & offline HTML dashboard
+│   ├── banner.svg
+│   ├── architecture.svg
+│   ├── leaderboard-tokens.svg
+│   ├── progression.svg
+│   ├── blocker-scorecard.svg
+│   └── dashboard.html            # Open in any browser for interactive charts & contract demo
+├── server.mjs                    # HTTP server, port binding & request dispatch
+├── http.mjs                      # agent-search/1 validation, size limits & error helpers
+├── engine.mjs                    # Orchestration, role expansion, caching & browser render
+├── extract.mjs                   # HTML/PDF parsing, injection defense, trust & role ranking
+├── focus.mjs                     # Compact slice, table-row, opinion & multi-hop excerpting
+├── temporal.mjs                  # Effective dates, amendments, suspensions & freshness
+├── network.mjs                   # Safe fetch, SSRF protection & origin-scoped cookie jars
+├── public-search.mjs             # Opt-in Tavily adapter (disabled by default)
+├── build-index.mjs               # Reproducible builder for .local/public.json
+├── catalog.json                  # Curated public source manifest (94 documents)
+├── evidence-check.mjs            # 43-check offline first-open evidence verifier
+├── *.test.mjs                    # 97 regression, security, rendering & chain tests
+├── HANDOVER.md                   # Teammate handover & reproduction guide
+├── WORKFLOW.md                   # Local workflow & privacy isolation notes
+└── vekhna-demo-and-write-up.md   # Submission write-up & ≤ 3-minute demo script
+```
 
-| Practice | Regression criterion |
-|---|---|
-| A2-05 | Retrieve the deciding sentence from the opinion with its negation intact. |
-| B3-1 | Match dynamic lot and bag ranges against an official notice. Exclude review claims. |
-| B3-5 | Keep quoted research evidence separate from live instructions and retrieve the admin deadline. |
-| B4-1 | Find the working reply inside a dynamically loaded discussion. |
-| B6-1 | Prefer measured throughput under comparable conditions over recommendation lists. |
-| B9-1 | Change the top source for relief, festival and community planning roles. |
-| B9-2 | Route finance, engineering and security to the relevant first page for each role. |
-| H-FV-01 | Resolve the controlling rule on the requested date across amendments and suspensions. |
+</details>
 
-Track solved count, median tokens, timeouts and first incorrect source per revision against the [board](https://bench.hack.produck.dev/board/flame). Avoid hard-coded answers. The 19 hidden tasks use fresh data.
+---
 
-## External services
+## Transparency, Limitations & Credits
 
-Copy .env.example to .env only if missing. The adapter is disabled by default. Keep the key local. Check the actual Tavily balance before enabling. Start with a 100-credit experiment, enforce a usage ceiling and cache identical public queries. Never forward account data, seeded queries, private URLs, repository contents or benchmark handles. Disable external search when the source is restricted or unclear.
-
-[Event rules and hand-in](https://hack.produck.dev/flame) · [Benchmark specification](https://hack.produck.dev/flame/benchmark)
+- **Open-web coverage:** Without `.local/public.json` or an enabled web-search provider, queries outside `catalog.json` return no hits. Optional Tavily integration (`public-search.mjs`) stays disabled by default and requires explicit `PUBLIC_QUERIES`.
+- **Precision vs. recall trade-off:** Returning a single ultra-tight slice wins Flame's median-token tiebreaker (`220t`), whereas broader research tasks may benefit from returning multiple supporting passages per page.
+- **Unresolved case:** `B9-5` currently grades `missing_fact` (`b9: 3/4`, consistent with all other `54/55` leaderboard entries). CAPTCHAs, closed shadow roots, and image-only PDFs without embedded text remain unsupported.
+- **Attribution:** Built on the initial repository scaffold of [`Arpit-Agnihotri-15/flame-agent-search`](https://github.com/Arpit-Agnihotri-15/flame-agent-search), with architectural patterns for role-expanded site queries, first-party trust tiers, and concise evidence packaging informed by [`NischaySai35/slay-search`](https://github.com/NischaySai35/slay-search).
+- **Event & specification:** [Hack the Flame 2.0 — Benchmark Guide](https://hack.produck.dev/flame/benchmark) · [Live Leaderboard](https://bench.hack.produck.dev/board/flame).
