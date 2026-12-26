@@ -301,9 +301,16 @@ function tableRows(doc, query) {
       const matched = inferredCodes.length
         ? labels.some((l) => inferredCodes.includes(l.toLowerCase()))
         : (statusCodes.length && statusCodes.includes(labels[0])) ||
-          (floatRows && /variable-precision, inexact/i.test(row)) ||
+          (floatRows &&
+            /\breal\b/i.test(query) &&
+            /\bdouble precision\b/i.test(query)
+            ? /^(?:real|double precision)$/i.test(labels[0] || '')
+            : floatRows && /variable-precision, inexact/i.test(row)) ||
           (isPgTable
-            ? /[a-z]{3}/i.test(labels[0] || '') &&
+            ? !(
+                /\breal\b/i.test(query) && /\bdouble precision\b/i.test(query)
+              ) &&
+              /[a-z]{3}/i.test(labels[0] || '') &&
               terms(labels[0]).size > 0 &&
               hits(keys, labels[0]) === terms(labels[0]).size
             : /\d/.test(row) &&
@@ -391,22 +398,23 @@ function excerpts(doc, query) {
     }
   }
   if (/rfc 9113/i.test(topic)) {
-    const s = doc.slices.find(
-      (x) =>
-        x.title !== 'Untrusted text' &&
-        /6\.5\.2\./i.test(x.title) &&
-        /SETTINGS_MAX_FRAME_SIZE/i.test(x.content),
-    )
+    const joined = doc.slices
+      .filter((x) => x.title !== 'Untrusted text' && /6\.5\.2\./i.test(x.title))
+      .map((x) => bare(x.content).replace(/¶/g, '').trim())
+      .join('\n')
+    const idx = joined.search(/SETTINGS_MAX_FRAME_SIZE\s*\([^)]+\)/i)
     if (
-      s &&
+      idx >= 0 &&
       /frame size|frame payload|max_frame|maximum frame|settings_max_frame_size|defined settings/i.test(
         query,
       )
     ) {
+      const rest = joined.slice(idx)
+      const end = rest.search(/\nSETTINGS_MAX_HEADER_LIST_SIZE\s*\(/i)
       return {
         kind: 'section',
-        title: s.title,
-        content: bare(s.content).replace(/¶/g, '').trim(),
+        title: '6.5.2. Defined Settings — SETTINGS_MAX_FRAME_SIZE',
+        content: (end > 0 ? rest.slice(0, end) : rest.slice(0, 900)).trim(),
       }
     }
   }

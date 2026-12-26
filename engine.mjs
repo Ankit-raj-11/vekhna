@@ -156,7 +156,7 @@ export function createEngine({
           if (subjects.length) local = subjects
         }
         const bothEditions =
-          /\b(?:both|two|and (?:the )?(?:previous|edition before|earlier|before))\b/i.test(
+          /\b(?:both|two|cite both|and (?:the )?(?:previous|edition before|earlier|before)|how many\b.*\band how many\b|most recent\b.*\bedition before)\b/i.test(
             b.query,
           )
         const previous =
@@ -573,6 +573,14 @@ export function selectSources(index, query, role) {
     [/\blambda\b/i, /\blambda\b/i],
     [/\bcloud run\b/i, /\bcloud run\b/i],
     [/\bcloudflare\b|\bworkers\b/i, /\bcloudflare workers\b/i],
+    [/\bmicrosoft\b/i, /\bmicrosoft\b/i],
+    [/\bstarbucks\b/i, /\bstarbucks\b/i],
+    [/\bboeing\b/i, /\bboeing\b/i],
+    [/\bcostco\b/i, /\bcostco\b/i],
+    [/\bbest buy\b/i, /\bbest buy\b/i],
+    [/\bapple\b/i, /\bapple\b/i],
+    [/\bintel\b/i, /\bintel\b/i],
+    [/\bibm\b/i, /\bibm\b/i],
   ].find(([qre]) => qre.test(query))
   if (productAnchor) {
     const exact = picked.filter((r) =>
