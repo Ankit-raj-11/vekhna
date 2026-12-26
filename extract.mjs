@@ -534,6 +534,24 @@ export function extract(html, url) {
       })(),
     )
   const root = wiki.length ? wiki : $('main').length ? $('main') : $('body')
+  const siblingNotes =
+    !wiki.length && $('main').length
+      ? $('body')
+          .children('aside,section,div')
+          .not('main')
+          .toArray()
+          .filter((el) => {
+            const node = $(el)
+            const t = node.text()
+            return (
+              !hostile.test(t) &&
+              node.find('a[href]').length > 0 &&
+              /\b(?:amend|supersed|suspend|revision|effective|update|exception|notice|addendum)\b/i.test(
+                t,
+              )
+            )
+          })
+      : []
   // Customer reviews are not a source of official lot status. Keep the
   // visible product table and warn about attempts to direct the reader.
   const hasLotTable = root
@@ -877,6 +895,7 @@ export function extract(html, url) {
     n.contents().each((_, child) => walk(child))
   }
   root.each((_, el) => walk(el))
+  for (const el of siblingNotes) walk(el)
   flush()
   if (suspicious || slices.some((s) => hostile.test(s.title + ' ' + s.content)))
     warnings.push({

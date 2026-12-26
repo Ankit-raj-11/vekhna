@@ -533,7 +533,7 @@ function excerpts(doc, query) {
           /free tier includes/i.test(x.content),
       )
       const numericFree = all
-        .flatMap((x) => bare(x.content).split(/(?<=\.)\s+/))
+        .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
         .find((line) => /free tier provides 1 million requests/i.test(line))
       if (s)
         return {
