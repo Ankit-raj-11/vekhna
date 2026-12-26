@@ -145,15 +145,15 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       const audience = [
         [
           /disaster|relief|humanitarian|emergency|ngo|nonprofit|shelter/i,
-          /\b(?:emergency\s+(?!exit|contact|brake|stop|call)|disasters?|shelters?|relief|evacuees?|evacuat|humanitarian|mass feeding|crisis|(?<!first )aid|refugees?|field\s+(?:deployment|kitchen|hospital|operations|camp|response)|hurricanes?|floods?|earthquakes?|responders?|survivors?|displaced)\b/i,
+          /\b(?:emergency\s+(?!exit|contact|brake|stop|call)|disasters?|shelters?|relief|evacuees?|evacuat|humanitarian|mass feeding|crisis|(?<!first )aid|refugees?|field\s+(?:deployment|kitchen|hospital|operations|camp|response)|hurricanes?|floods?|earthquakes?|wildfires?|storms?|outages?|hot meals?|staging|responders?|survivors?|displaced)\b/i,
         ],
         [
           /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
-          /\b(?:festivals?|concerts?|catering|crowds?|venues?|vendors?|attendees?|booths?|stalls?|permits?|concessions?|food trucks?|sanitation|open-air|ticketing|pop-up|(?:county|state|street|outdoor|open-air|food|arts?|music|summer|community)\s+fairs?)\b/i,
+          /\b(?:festivals?|concerts?|catering|crowds?|venues?|vendors?|attendees?|booths?|stalls?|permits?|concessions?|food trucks?|sanitation|open-air|ticketing|ticketed|lineup|guests?|pop-up|(?:county|state|street|outdoor|open-air|food|arts?|music|summer|community)\s+fairs?)\b/i,
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|nutrition|knife skills|recipes?|hands-on|demonstrations?|(?<!world[- ])class(?:es)?)\b/i,
+          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|beginners?|nutrition|knife skills|recipes?|hands-on|demonstrations?|(?<!world[- ])class(?:es)?)\b/i,
         ],
         [
           /secur|compliance|infosec|appsec|secops|privacy|risk|trust|cyber/i,
@@ -1044,6 +1044,13 @@ export function preview(doc, query) {
     !/\b(?:table of contents|contents)\b/i.test(query)
       ? -3
       : 0) +
+    (target &&
+    /\b(?:weeks?|days?|months?|percent|%|limit|maximum|deposit|cap)\b/i.test(
+      s.content,
+    ) &&
+    /\d|one|two|three|four|five|six|seven|eight|nine|ten/i.test(s.content)
+      ? 1.5
+      : 0) +
     (s.title === 'Untrusted text' ? -4 : 0) +
     (/^(?:(?:customer |user )?reviews?|reply)\b/i.test(s.title) &&
     /\b(?:recall|lots?|allergen)\b/i.test(query)
@@ -1056,7 +1063,7 @@ export function preview(doc, query) {
     .map((entry) => ({ s: entry.s, score: score(entry) }))
     .sort((a, b) => b.score - a.score)
     .map((row) => row.s)
-    .slice(0, q.size ? (doc.indexed ? 4 : 18) : 200)
+    .slice(0, q.size ? (doc.indexed ? 4 : 40) : 200)
     .map(({ content, ...s }) => ({
       ...s,
       title: hostile.test(s.title)

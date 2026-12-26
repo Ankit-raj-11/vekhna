@@ -883,7 +883,7 @@ function prepend(doc, view, item) {
   if (doc.views.size >= 64) doc.views.delete(doc.views.keys().next().value)
   doc.views.set(slice_id, { ...header, content })
   view.outline.unshift(header)
-  const cap = doc.indexed ? 4 : 18
+  const cap = doc.indexed ? 4 : 40
   if (view.outline.length > cap) view.outline.length = cap
   return view
 }

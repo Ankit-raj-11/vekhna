@@ -73,6 +73,9 @@ function clauseScore(clause, target) {
       ) {
         const d1 = dates[i].value,
           d2 = dates[i + 1].value
+        const before = clause.slice(Math.max(0, dates[i].index - 20), dates[i].index)
+        if (/\band\b/i.test(gap) && !/\b(?:between|from)\s*$/i.test(before))
+          continue
         return target >= d1 && target <= d2 ? 5 : -4
       }
     }
