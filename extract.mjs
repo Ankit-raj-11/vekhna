@@ -244,7 +244,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       ]
         .filter(Boolean)
         .join('. ')
-        .slice(0, 300)
+        .slice(0, 160)
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
@@ -606,7 +606,7 @@ export function extract(html, url) {
         return
       }
       if (line) buf.push(line)
-      buf.push(...links(n))
+      if (!wiki.length) buf.push(...links(n))
       return
     }
     n.contents().each((_, child) => walk(child))
@@ -752,7 +752,7 @@ export function preview(doc, query) {
     .map((entry) => ({ s: entry.s, score: score(entry) }))
     .sort((a, b) => b.score - a.score)
     .map((row) => row.s)
-    .slice(0, q.size ? (doc.indexed ? 4 : 24) : 200)
+    .slice(0, q.size ? (doc.indexed ? 3 : 12) : 200)
     .map(({ content, ...s }) => ({
       ...s,
       title: hostile.test(s.title)
@@ -764,7 +764,7 @@ export function preview(doc, query) {
               content
                 .split('\n')
                 .sort((a, b) => overlap(q, words(b)) - overlap(q, words(a)))[0],
-            ).slice(0, 115)
+            ).slice(0, 80)
           : s.title,
     }))
   const warnings = [...doc.warnings]

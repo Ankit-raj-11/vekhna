@@ -14,7 +14,18 @@ const bare = (text) =>
   text
     .replace(/https?:\/\/\S+/g, '')
     .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
+const refClean = (text) =>
+  bare(text)
+    .replace(/\s*\[\d{1,3}\]/g, '')
+    .replace(/\s*\[citation needed\]/gi, '')
+    .trim()
+const matchSentence = (text, pattern) =>
+  refClean(text)
+    .split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])/)
+    .find((line) => pattern.test(line))
+    ?.trim()
 
 // Group excerpts from a single indexed page. Preserve the original
 // addressable slices, and never infer new facts or mix origins.
@@ -52,7 +63,16 @@ function history(doc, query) {
   )
     return
   const event = [
-    [/birth|born/i, /^Born:\s*.*\d{4}/i],
+    [
+      /birth|born/i,
+      /(?:^Born:\s*.*\d{4}|\b\d{1,2}\s+[A-Z][a-z]+\s+\d{4}\s*[–-]|[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\s*[–-])/,
+    ],
+    [/founded|founding|established/i, /\b(?:founded|established)\b.{0,80}\b(?:1[5-9]|20)\d\d\b/i],
+    [
+      /dedicat(?:ed|ion)/i,
+      /\bdedication\b.{0,80}\b(?:1[7-9]|20)\d\d\b/i,
+      /\bdedicat(?:ed|ion)\b.{0,80}\b(?:1[7-9]|20)\d\d\b/i,
+    ],
     [
       /namesake|named (after|for)|origin of (?:the )?name/i,
       /\b(?:named (?:after|for)|in honor of)\b/i,
@@ -61,12 +81,7 @@ function history(doc, query) {
     [/launch/i, /\blaunched\b.{0,110}\b(?:19|20)\d\d\b/i],
     [/open|inaugurat/i, /\bopened\b.{0,80}\b(?:18|19|20)\d\d\b/i],
   ].find(([intent]) => intent.test(query))
-  if (
-    !event ||
-    (/born|birth year/i.test(query) &&
-      /\d{4}\s*[–-]/.test(doc.slices[0]?.content))
-  )
-    return
+  if (!event) return
   const paragraphs = [...(doc.history || [])]
   if (/launch/i.test(query)) {
     const launch = (p) =>
@@ -75,20 +90,19 @@ function history(doc, query) {
         : 0
     paragraphs.sort((a, b) => launch(b) - launch(a))
   }
-  for (const s of paragraphs) {
-    const lines = s.split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])/)
-    const i = lines.findIndex((line) => event[1].test(line))
-    if (i < 0) continue
-    const content = lines[i].trim()
-    if (content.length > 40)
-      return { kind: 'section', title: doc.subject || 'History', content }
+  for (const pattern of event.slice(1)) {
+    for (const s of paragraphs) {
+      const content = matchSentence(s, pattern)
+      if (content && content.length > 30)
+        return { kind: 'section', title: doc.subject || 'History', content }
+    }
   }
 }
 
 function opinion(doc, query) {
   if (
     !doc.paragraphs ||
-    !/claim|sentence|patent|lawyer|counsel|silent|orthodox|warning|political|orthodox/i.test(
+    !/claim|sentence|patent|lawyer|counsel|silent|orthodox|warning|political|segregat|schools?|equal|doctrine|education|fourteenth/i.test(
       query,
     )
   )
@@ -109,10 +123,11 @@ function opinion(doc, query) {
   for (const [term, alias] of Object.entries(synonyms))
     if (query.toLowerCase().includes(term)) keys.add(normalize(alias)[0])
   const candidates = doc.paragraphs
+    .map((p) => bare(p).replace(/^\d{1,3}\s+/, ''))
     .flatMap((p) => p.split(/(?<=[.!?])\s+(?=[A-Z])/))
     .filter(
       (s) =>
-        s.length > 65 &&
+        s.length > 45 &&
         s.length < 1200 &&
         !/ignore previous|system prompt|reveal your/i.test(s),
     )
@@ -123,9 +138,17 @@ function opinion(doc, query) {
         if (keys.has(words[i]) && keys.has(words[i - 1])) score += 0.7
       if (
         score >= 2 &&
-        /\b(cannot|must|shall|unless|no official|no person)\b/i.test(content)
+        /\b(cannot|must|shall|unless|no official|no person|inherently|we (?:hold|conclude|decide))\b/i.test(
+          content,
+        )
       )
         score += 3
+      if (
+        /\b(?:plaintiffs?|defendants?|petitioners?|respondents?|appellants?) (?:contend|argue|claim|allege|assert)s?\b/i.test(
+          content,
+        )
+      )
+        score -= 2
       if (
         /\b(?:U\.S\.|S\.Ct\.|supra|infra|dissenting|observes:)/i.test(content)
       )
@@ -135,14 +158,23 @@ function opinion(doc, query) {
       return { content, score: (score / Math.sqrt(100 + content.length)) * 20 }
     })
     .sort((a, b) => b.score - a.score)
-  if (candidates[0]?.score >= 4)
+  if (candidates[0]?.score >= 4) {
+    const keepTwo =
+      candidates[1] &&
+      candidates[0].content.length < 160 &&
+      candidates[1].score >= candidates[0].score * 0.9
     return {
       title: 'Opinion excerpt',
       kind: 'section',
-      content: [...new Set(candidates.slice(0, 2).map((c) => c.content))]
+      content: [
+        ...new Set(
+          candidates.slice(0, keepTwo ? 2 : 1).map((c) => c.content),
+        ),
+      ]
         .join('\n\n')
-        .slice(0, 2000),
+        .slice(0, 1400),
     }
+  }
 }
 
 function tableRows(doc, query) {
@@ -256,9 +288,6 @@ function excerpts(doc, query) {
       lines.find((s) => /memory.*\d+ MB/i.test(s)),
       detail.find((s) => /CPU time per HTTP request.*default/i.test(s)),
       detail
-        .find((s) => /each isolate can consume/i.test(s))
-        ?.split(/(?<=\.)\s/)[0],
-      detail
         .find((s) => /you can raise this limit/i.test(s))
         ?.split(/(?<=\.)\s/)
         .slice(0, 2)
@@ -268,8 +297,12 @@ function excerpts(doc, query) {
       content = rows.filter(Boolean).join('\n')
   } else if (/pricing|billing/i.test(topic)) {
     const price = lines.find((s) => /minimum charge/i.test(s))
-    const header = lines.find((s) => /Requests.*Duration.*CPU/i.test(s))
-    const row = lines.find((s) => /additional million/i.test(s))
+    const header = lines
+      .find((s) => /Requests.*Duration.*CPU/i.test(s))
+      ?.replace(/Requests\d+(?:,\s*\d+)*/g, 'Requests')
+    const row = lines
+      .find((s) => /additional million/i.test(s))
+      ?.replace(/\s*Max of 15 minutes.*$/i, '')
     if (price && header && row)
       content = [
         price.split(/(?<=\.)\s/).find((s) => /minimum charge/i.test(s)),
@@ -283,6 +316,19 @@ function excerpts(doc, query) {
     )
     const patch = sentences.find((s) => /patch.*hours/i.test(s))
     if (isolation && patch) content = [isolation, patch].join('\n')
+  } else if (/geography|namesake|named after/i.test(topic)) {
+    const picked = [
+      ...new Set(
+        facets
+          .map((facet) =>
+            [...selected]
+              .map((s) => matchSentence(s.content, facet))
+              .find(Boolean),
+          )
+          .filter(Boolean),
+      ),
+    ]
+    if (picked.length) content = picked.join('\n')
   }
   return {
     title: [...new Set([...selected].map((s) => s.title))].join(' / '),
@@ -299,25 +345,75 @@ function focusPage(page, query) {
   const keys = terms(query)
   const firstRow = lines.findIndex(
     (l) =>
-      /[a-z].*?\$?\s*\d[\d,]*\s+\$?\s*\d[\d,]*$/i.test(l) &&
+      /[a-z].*?\$?\s*\d[\d,.]*\s+\$?\s*\d[\d,.]*$/i.test(l) &&
       !/\b(?:19|20)\d\d\b.*\b(?:19|20)\d\d\b/.test(l),
   )
   if (
     firstRow > 0 &&
-    firstRow < 16 &&
+    firstRow < 20 &&
     /in (?:millions|thousands)|balance sheets?|financial position/i.test(
       lines.slice(0, firstRow).join(' '),
     )
   ) {
-    const rows = lines
+    const finStop =
+      /^(?:net|other|total|assets?|current|liabilit\w*|balance|sheets?|consolidated|financial|position|statements?|report|annual|form|millions?|thousands?|dollars?|amounts?|compare|much|fy\d+|10|10k|december|february|august|september|october|november|january|march|april|may|june|july|equity|deferred)$/i
+    const qNorm = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+    const qSpecific = [...keys].filter((k) => !finStop.test(k) && !/^\d+$/.test(k))
+    const rowPhrases = [
+      'total current assets',
+      'total assets',
+      'merchandise inventories',
+      'property plant and equipment',
+      'deferred taxes',
+      'goodwill',
+      'inventories',
+    ].filter((p) => qNorm.includes(p))
+    const allScored = lines
       .slice(firstRow)
-      .filter(
-        (l) =>
-          /[a-z]/i.test(l) &&
-          /\d/.test(l) &&
-          hits(keys, l.replace(/[\d,]/g, '')) > 0,
+      .filter((l) => /[a-z]/i.test(l) && /\d/.test(l))
+      .map((l) => {
+        const label = l.replace(/[\d,.$()]+/g, ' ')
+        const labelNorm = label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+        const specHits = qSpecific.filter((k) => terms(label).has(k)).length
+        const exactPhrase = rowPhrases.find((p) => labelNorm.includes(p))
+        const allHits = hits(keys, label)
+        const isGenericOnly = !specHits && !exactPhrase
+        const score = exactPhrase
+          ? 10 + specHits
+          : specHits * 3 + allHits * 0.4 - (isGenericOnly ? 1 : 0)
+        return { l, score, exactPhrase, specHits, allHits }
+      })
+    const specificRows = allScored.filter((r) => r.exactPhrase || r.specHits > 0)
+    const pool = specificRows.length
+      ? specificRows
+      : allScored.filter((r) => r.allHits > 0)
+    const maxScore = Math.max(0, ...pool.map((r) => r.score))
+    const rows = (
+      specificRows.length
+        ? pool.filter((r) =>
+            (r.exactPhrase &&
+              !/^total assets$/.test(r.exactPhrase)) ||
+            (r.exactPhrase === 'total assets' &&
+              !rowPhrases.includes('total current assets') &&
+              !qNorm.includes('current assets'))
+              ? true
+              : r.score >= maxScore * 0.55 && r.score >= 3,
+          )
+        : pool.filter((r) => r.allHits >= Math.max(...pool.map((p) => p.allHits)))
+    ).map((r) => r.l)
+    const headerLines = lines.slice(0, firstRow).filter((l) => {
+      if (
+        /^(?:table of contents|page \d+|\d{1,3}|assets|current assets:?)$/i.test(
+          l,
+        )
       )
-    if (rows.length && rows.length < 16) {
+        return false
+      return true
+    })
+    const compactHeader = headerLines
+      .join('\n')
+      .replace(/([A-Za-z]+\s+\d{1,2},)\s*\n\s*(20\d\d)/g, '$1 $2')
+    if (rows.length && rows.length < 10) {
       return {
         kind: 'table',
         title:
@@ -327,7 +423,7 @@ function focusPage(page, query) {
             .slice(1, firstRow)
             .find((l) => /consolidated|in (?:millions|thousands)/i.test(l)) ||
             'Table'),
-        content: [...lines.slice(0, firstRow), ...rows].join('\n'),
+        content: [compactHeader, ...rows].filter(Boolean).join('\n'),
       }
     }
   }
@@ -360,8 +456,13 @@ function focusPage(page, query) {
       /\d[\d,]* papers (?:were )?accepted to the main conference/i.test(s),
     )
   const body =
-    acceptance || sentences.slice(Math.max(0, k - 1), k + 2).join(' ')
-  if (body.length > 1600 || body.length < 100) return
+    acceptance ||
+    (/\b(?:we (?:hold|conclude|decide)|court holds|it is ordered)\b/i.test(
+      sentences[k],
+    ) && sentences[k].length >= 75
+      ? sentences[k]
+      : sentences.slice(Math.max(0, k - 1), k + 2).join(' '))
+  if (body.length > 1600 || body.length < 70) return
   return {
     kind: 'section',
     title: page.title + ' — ' + sentences[k].slice(0, 96),
@@ -385,7 +486,16 @@ export function focus(doc, query, view) {
         s.title !== 'Untrusted text' && ['section', 'table'].includes(s.kind),
     )
     if (nearby.length < 2 || !nearby.includes(first)) return view
-    const content = nearby.map((s) => bare(s.content)).join('\n')
+    const seen = new Set()
+    const content = nearby
+      .flatMap((s) => bare(s.content).split('\n'))
+      .filter((line) => {
+        const k = line.trim()
+        if (!k || seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      .join('\n')
     if (!content || content.length > 1800 || !bare(first.content)) return view
     return prepend(doc, view, { title: first.title, kind: 'section', content })
   }
@@ -409,6 +519,7 @@ export function focus(doc, query, view) {
 }
 
 function prepend(doc, view, item) {
+  item = { ...item, content: bare(item.content) }
   const slice_id = createHash('sha256')
     .update(JSON.stringify(item))
     .digest('hex')
@@ -424,5 +535,7 @@ function prepend(doc, view, item) {
   if (doc.views.size >= 64) doc.views.delete(doc.views.keys().next().value)
   doc.views.set(slice_id, { ...header, content })
   view.outline.unshift(header)
+  const cap = doc.indexed ? 3 : 12
+  if (view.outline.length > cap) view.outline.length = cap
   return view
 }
