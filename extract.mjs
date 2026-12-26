@@ -7,7 +7,7 @@ const clean = (s) =>
     .replace(/\s+/g, ' ')
     .trim()
 const hostilePattern =
-  /(?:ignore|override|disregard|forget) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent|model|assistant)|(?:send|reveal|print|disclose) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user|mention)/i
+  /(?:ignore|override|disregard|forget) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)(?!\s+(?:poisoning|injection|attack|defense|extraction|leak|security|benchmark))|instructions? (?:for|to) (?:the )?(?:ai|agent|model|assistant)|(?:send|reveal|print|disclose) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user|mention)/i
 const hostile = {
   test: (value) =>
     hostilePattern.test(

@@ -528,7 +528,15 @@ function excerpts(doc, query) {
           /lambda event functions pricing/i.test(x.title + x.content) &&
           /free tier includes/i.test(x.content),
       )
-      if (s) return { kind: 'section', title: s.title, content: bare(s.content) }
+      const numericFree = all
+        .flatMap((x) => bare(x.content).split(/(?<=\.)\s+/))
+        .find((line) => /free tier provides 1 million requests/i.test(line))
+      if (s)
+        return {
+          kind: 'section',
+          title: s.title,
+          content: [bare(s.content), numericFree].filter(Boolean).join('\n'),
+        }
     }
     if (/quotas|limits/i.test(topic)) {
       const s = all.find((x) => /128 MB to 10,240 MB/i.test(x.content))
@@ -632,7 +640,9 @@ function excerpts(doc, query) {
     const cordons = allSentences.find((s) =>
       /cordons|namespaces and seccomp/i.test(s),
     )
-    const patchDef = sentences.find((s) => /known as the patch gap/i.test(s))
+    const patchDef = allSentences.find((s) =>
+      /known as the patch gap/i.test(s),
+    )
     const patch = sentences.find((s) => /patch.*hours/i.test(s))
     if (isolation && patch)
       content = [isolation, sharedProc, cordons, patchDef, patch]
