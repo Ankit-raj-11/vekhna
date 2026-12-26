@@ -1050,3 +1050,121 @@ test('SEARCH_ENRICH skips non-HTML JSON responses to prevent snippet cross-conta
     else process.env.SEARCH_ENRICH = prev
   }
 })
+test('H-FV-01 ordinal same-year ranges, long resumes clause, heading-dated tables, and nested aside links', async () => {
+  const run = createEngine({
+    transport: async (u) => {
+      const p = new URL(u).pathname
+      if (p === '/search')
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          text: JSON.stringify([
+            {
+              url: '/law',
+              title: 'Brindle County Deposit Limit',
+              snippet: 'Furnished flat baseline and notices.',
+            },
+          ]),
+        }
+      if (p === '/suspend')
+        return {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+          text: '<main><h2>Suspension</h2><p>Temporarily 3 weeks from 1st December 2026; normal rate of six weeks resumes 1st January 2027.</p><h2>Future change</h2><p>From January 1 to March 31, 2027: 7 weeks.</p><table><caption>Effective 1st January 2027</caption><tr><th>Flat</th><th>Weeks</th></tr><tr><td>Furnished</td><td>8 weeks</td></tr></table></main>',
+        }
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+        text: '<div class="wrap"><main><h1>Brindle County Deposit Limit</h1><p>Baseline is four weeks.</p></main><aside class="banner"><p>Amendment notice: see <a href="/suspend">Temporary suspension order</a>.</p></aside></div>',
+      }
+    },
+  })
+  const q = 'Furnished flat deposit limit on 15 December 2026'
+  const found = await run('/find', {
+    contract,
+    query: q,
+    source: { search_url: 'https://example.org/search' },
+  })
+  const insLaw = await run('/inspect', {
+    contract,
+    url: found.results[0].url,
+    query: q,
+  })
+  const lawText = (
+    await Promise.all(
+      insLaw.outline.map(
+        async (s) =>
+          (await run('/open', { contract, url: found.results[0].url, slice_id: s.slice_id })).content,
+      ),
+    )
+  ).join('\n')
+  assert.match(lawText, /\/suspend/)
+  const insSusp = await run('/inspect', {
+    contract,
+    url: 'https://example.org/suspend',
+    query: q,
+  })
+  const topSusp = await run('/open', {
+    contract,
+    url: 'https://example.org/suspend',
+    slice_id: insSusp.outline[0].slice_id,
+  })
+  assert.match(topSusp.content, /3 weeks/)
+})
+test('B9-1 non-heading anchor sections and festival training wording do not break role ordering', async () => {
+  const prev = process.env.SEARCH_ENRICH
+  process.env.SEARCH_ENRICH = '1'
+  try {
+    const html =
+      '<main><div id="p1"><h3>Passage 1</h3><p>For festivalgoers at fairgrounds and outdoor events, local officials verify vendor permits and food safety training.</p></div><div id="p2"><p>Disaster relief teams deploy mobile kitchens to flood evacuees in shelters.</p></div><div id="p3"><p>Municipal culinary training workshops teach cooking courses and recipes to students.</p></div></main>'
+    const run = createEngine({
+      transport: async (u) => {
+        if (new URL(u).pathname === '/search')
+          return {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+            text: '<div class="card"><h3><a href="/doc#p1">Passage 1</a></h3><p>Mobile kitchen overview.</p></div><div class="card"><h3><a href="/doc#p2">Passage 2</a></h3><p>Mobile kitchen overview.</p></div><div class="card"><h3><a href="/doc#p3">Passage 3</a></h3><p>Mobile kitchen overview.</p></div>',
+          }
+        return { status: 200, headers: { 'content-type': 'text/html' }, text: html }
+      },
+    })
+    for (const [role, frag] of [
+      ['disaster relief coordinator', '#p2'],
+      ['planner of a large open-air festival', '#p1'],
+      ['local official setting up a community cooking course', '#p3'],
+    ]) {
+      const { results } = await run('/find', {
+        contract,
+        query: 'what is a mobile kitchen',
+        role,
+        source: { search_url: 'https://example.org/search' },
+      })
+      assert.ok(results[0].url.endsWith(frag), role + ' got ' + results[0].url)
+    }
+  } finally {
+    if (prev === undefined) delete process.env.SEARCH_ENRICH
+    else process.env.SEARCH_ENRICH = prev
+  }
+})
+test('H-MH-07 mission article does not mistake nested telescope years for birth dates', async () => {
+  const index = [
+    {
+      url: 'https://en.wikipedia.org/wiki/Spitzer_Space_Telescope',
+      title: 'Spitzer Space Telescope',
+      content: 'History and biography',
+      html: '<div class="mw-parser-output"><h1>Spitzer Space Telescope</h1><p>Spitzer was the third infrared telescope after IRAS (1983) and ISO (1995–1998).</p><p>Spitzer was launched on 25 August 2003 from Cape Canaveral.</p><h2>References</h2><p>Spitzer Space Telescope handbook birth citation.</p></div>',
+    },
+  ]
+  const run = createEngine({ index })
+  const ins = await run('/inspect', {
+    contract,
+    url: index[0].url,
+    query: 'Give the astrophysicist birth year and Spitzer Space Telescope launch year.',
+  })
+  const op = await run('/open', {
+    contract,
+    url: index[0].url,
+    slice_id: ins.outline[0].slice_id,
+  })
+  assert.match(op.content, /25 August 2003/)
+})

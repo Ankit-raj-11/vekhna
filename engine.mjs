@@ -108,7 +108,7 @@ export function createEngine({
         (visible.length < 160 ||
           /loading|enable javascript|show replies/i.test(visible) ||
           $(
-            '#root:empty,#app:empty,#replies:empty,#comments:empty,[data-loading=true],[aria-busy=true],.replies:empty',
+            '#root:empty,#app:empty,#replies:empty,#comments:empty,#amendments:empty,.amendments:empty,#updates:empty,#notices:empty,[data-loading=true],[aria-busy=true],[data-src]:empty,[data-url]:empty,.replies:empty',
           ).length)
       ) {
         try {
@@ -161,7 +161,7 @@ export function createEngine({
           )
         const previous =
           !bothEditions &&
-          /\bprevious\b|edition before (?:the )?most recent|edition before\b/i.test(
+          /\bprevious\b|edition before (?:the )?most recent|edition before\b|\b(?:earlier|preceding|prior)\s+(?:edition|year|acl|proceedings)\b/i.test(
             b.query,
           )
         const proceedings = rank(local, b).filter((r) =>
@@ -250,7 +250,7 @@ export function createEngine({
       if (/\<form\b/i.test(result.text)) {
         const $ = load(result.text)
         const input = $(
-          'form input[type=search][name], form input[name=query], form input[name=q], form input[name=keywords]',
+          'form input[type=search][name], form input[name=query], form input[name=q], form input[name=keywords], form input[name=search], form input[name=s], form input[name=term]',
         ).first()
         const form = input.closest('form')
         if (
@@ -277,25 +277,35 @@ export function createEngine({
         }
       }
       // Only follow explicit pagination, bounded to one extra same-origin page.
-      if (rows.length < 10 && /rel\s*=\s*["']?next/i.test(result.text)) {
-        const href = load(result.text)('a[rel~=next],link[rel~=next]')
-          .first()
-          .attr('href')
-        try {
-          const next = new URL(href || '', result.url)
-          next.hash = ''
-          if (
-            href &&
-            next.href !== result.url &&
-            !next.username &&
-            !next.password &&
-            next.origin === new URL(result.url).origin
-          ) {
-            const more = await get(next.href, 0, next.origin)
-            rows.push(...candidates(more.text, more.url))
+      if (rows.length < 10) {
+        const $res = load(result.text)
+        const href =
+          $res('a[rel~=next],link[rel~=next]').first().attr('href') ||
+          $res('a[href]')
+            .toArray()
+            .map((el) => $res(el))
+            .find((a) =>
+              /^(?:next(?:\s+page)?|older|more\s+results?|»)$/i.test(
+                a.text().trim(),
+              ),
+            )
+            ?.attr('href')
+        if (href) {
+          try {
+            const next = new URL(href, result.url)
+            next.hash = ''
+            if (
+              next.href !== result.url &&
+              !next.username &&
+              !next.password &&
+              next.origin === new URL(result.url).origin
+            ) {
+              const more = await get(next.href, 0, next.origin)
+              rows.push(...candidates(more.text, more.url))
+            }
+          } catch {
+            /* Keep useful first-page results on pagination failure. */
           }
-        } catch {
-          /* Keep useful first-page results on pagination failure. */
         }
       }
       rows = rows.filter(
@@ -316,7 +326,7 @@ export function createEngine({
               const noHash = row.url.split('#')[0]
               let response = fetched.get(noHash)
               if (!response) {
-                response = await transport(row.url, { signal: deadline })
+                response = await get(row.url, 0, base.origin)
                 fetched.set(noHash, response)
               }
               if (
@@ -327,11 +337,20 @@ export function createEngine({
               )
                 continue
               const doc = extract(response.text, row.url)
-              const pool = (
+              let pool = (
                 doc.anchored?.size
                   ? doc.slices.filter((s) => doc.anchored.has(s.slice_id))
                   : doc.slices
               ).filter((s) => s.title !== 'Untrusted text')
+              if (!doc.anchored?.size && pool.length > 1) {
+                const ordered = preview(
+                  { ...doc, slices: pool },
+                  [b.query, b.role].filter(Boolean).join(' '),
+                )
+                  .outline.map((o) => pool.find((s) => s.slice_id === o.slice_id))
+                  .filter(Boolean)
+                if (ordered.length) pool = ordered
+              }
               const text = pool.map((s) => s.content).join(' ')
               if (text) {
                 const measurement =

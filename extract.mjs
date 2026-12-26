@@ -49,7 +49,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
     )
   const roleWords = [...words(role || '')].filter(
     (w) =>
-      !/^(?:planner|coordinator|official|local|setting|up|large|open|air|community|review|cross|functional|launch|production|lead|manager|team|member|person|someone|asking|about)$/.test(
+      !/^(?:planner|coordinator|official|local|setting|up|large|open|air|community|review|cross|functional|launch|production|lead|manager|team|member|person|someone|asking|about|setup|organizing|arranging|running|who|with|from|that|this|into)$/.test(
         w,
       ),
   )
@@ -69,15 +69,15 @@ export function rank(items, { query, role, freshness }, limit = 10) {
     ],
     [
       /disaster|relief|humanitarian|emergency|ngo|nonprofit|shelter/i,
-      'emergency response deployment displaced shelter mass feeding victims crisis camp field',
+      'emergency response deployment displaced shelter mass feeding victims crisis camp field humanitarian',
     ],
     [
       /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
-      'catering crowd permits concerts food vendors outdoor venue attendees booth stall',
+      'catering crowd permits concerts food vendors outdoor venue attendees booth stall festivalgoers fairgrounds concessions',
     ],
     [
       /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-      'training community classes teaching lessons education workshop culinary student curriculum',
+      'culinary classes teaching lessons education workshop student curriculum instructor demonstration recipes nutrition',
     ],
   ])
     if (re.test(role || '')) intent += ' ' + extra
@@ -149,11 +149,11 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         ],
         [
           /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
-          /\b(?:festivals?|concerts?|catering|crowds?|venues?|vendors?|attendees?|booths?|stalls?|permits?|concessions?|food trucks?|sanitation|open-air|ticketing|ticketed|lineup|guests?|pop-up|(?:county|state|street|outdoor|open-air|food|arts?|music|summer|community)\s+fairs?)\b/i,
+          /\b(?:festivals?|festivalgoers?|fairgrounds?|concerts?|catering|crowds?|venues?|vendors?|attendees?|patrons?|spectators?|booths?|stalls?|permits?|concessions?|food trucks?|sanitation|open-air|ticketing|ticketed|lineup|guests?|pop-up|(?:outdoor|public|music|street|community|cultural|summer|county|state|food|arts?)\s+(?:fairs?|events?|gatherings?|markets?))\b/i,
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|beginners?|nutrition|knife skills|recipes?|hands-on|demonstrations?|(?<!world[- ])class(?:es)?)\b/i,
+          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|culinary training|cooking training|vocational training|skills training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|beginners?|nutrition|knife skills|recipes?|hands-on|demonstrations?|home economics|recreation (?:center|program)|after-school|(?<!world[- ])class(?:es)?)\b/i,
         ],
         [
           /secur|compliance|infosec|appsec|secops|privacy|risk|trust|cyber/i,
@@ -174,15 +174,15 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       const specific = [
         [
           /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
-          /\b(?:crowds?|large events?|open.air|food vendors?|catering|concerts?|festivals?|permits?|attendees?|booths?|stalls?|concessions?|food trucks?|venues?)\b/i,
+          /\b(?:festivalgoers?|fairgrounds?|crowds?|(?:large|outdoor|public)\s+events?|open.air|food vendors?|catering|concerts?|festivals?|permits?|attendees?|booths?|stalls?|concessions?|food trucks?|venues?|fairs?)\b/i,
         ],
         [
           /relief|disaster|humanitarian|emergency|ngo|nonprofit|shelter/i,
-          /\b(?:deploy|mass feeding|evacuees?|evacuat|displaced|shelters?|humanitarian|crisis|refugees?|disasters?|hurricanes?|floods?|earthquakes?|responders?|survivors?)\b/i,
+          /\b(?:deploy|mass feeding|evacuees?|evacuat|displaced|shelters?|humanitarian|crisis|refugees?|disasters?|hurricanes?|floods?|earthquakes?|wildfires?|responders?|survivors?|relief)\b/i,
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:train|teaching|workshops?|lessons?|community cook|classrooms?|culinary|students?|curriculum|cooking courses?|cooking class(?:es)?|educators?|learners?|recipes?|hands-on)\b/i,
+          /\b(?:culinary training|cooking training|vocational training|teaching|workshops?|lessons?|community cook|classrooms?|culinary|students?|curriculum|cooking courses?|cooking class(?:es)?|educators?|learners?|recipes?|hands-on|demonstrations?|knife skills|nutrition|instructors?|home economics)\b/i,
         ],
       ]
       const matchedSpec = specific.find(([intent]) => intent.test(role || ''))
@@ -334,7 +334,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         relevance +
         trust +
         6 * match +
-        (role && overlap(words(role), terms) > 0 ? 1 : 0) +
+        (roleWords.length && overlap(words(roleWords.join(' ')), terms) > 0 ? 1 : 0) +
         (measured && experiment ? 1.2 : 0) +
         (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
       const safeSnippet =
@@ -435,10 +435,25 @@ export function candidates(text, url) {
       const a = $(el),
         href = a.attr('href')
       if (!href || href.startsWith('#')) return []
-      const box = a.closest('article,li,.result,tr,section').first()
+      let box = a.closest('article,li,.result,.search-result,.card,.item,.entry,tr,section').first()
+      if (!box.length) {
+        let cur = a.parent()
+        for (let i = 0; i < 3 && cur.length && !cur.is('body,main,nav,ul,ol,table,section'); i++) {
+          const hrefs = new Set(cur.find('a[href]').toArray().map((x) => $(x).attr('href')))
+          if (hrefs.size > 1) break
+          box = cur
+          cur = cur.parent()
+        }
+      }
       const nearby = box.length ? box : a.parent()
       // A flat list of sibling links must not lend every item the same keywords.
-      const shared = nearby.find('a[href]').length > 1
+      const distinctHrefs = new Set(
+        nearby
+          .find('a[href]')
+          .toArray()
+          .map((x) => $(x).attr('href')),
+      )
+      const shared = distinctHrefs.size > 1
       try {
         return [
           {
@@ -536,17 +551,23 @@ export function extract(html, url) {
   const root = wiki.length ? wiki : $('main').length ? $('main') : $('body')
   const siblingNotes =
     !wiki.length && $('main').length
-      ? $('body')
-          .children('aside,section,div')
-          .not('main')
+      ? $(
+          'aside,header,[role=complementary],body > section,body > div',
+        )
           .toArray()
           .filter((el) => {
             const node = $(el)
+            if (
+              node.is('main') ||
+              node.find('main').length ||
+              node.closest('main').length
+            )
+              return false
             const t = node.text()
             return (
               !hostile.test(t) &&
               node.find('a[href]').length > 0 &&
-              /\b(?:amend|supersed|suspend|revision|effective|update|exception|notice|addendum)\b/i.test(
+              /\b(?:amend|supersed|suspend|revision|effective|update|exception|notice|addendum|repeal)\b/i.test(
                 t,
               )
             )
@@ -789,6 +810,8 @@ export function extract(html, url) {
       (tag === 'article' && root.find('article').length > 1)
     ) {
       flush()
+      const prevSel = selected
+      if (anchor && n.attr('id') === anchor) selected = true
       const previous = title
       title = n.is('[data-accepted=true],.accepted-answer,.accepted')
         ? 'Accepted answer'
@@ -796,13 +819,12 @@ export function extract(html, url) {
       n.contents().each((_, child) => walk(child))
       flush()
       title = previous
+      selected = prevSel
       return
     }
     if (/^h[1-6]$/.test(tag)) {
       flush()
-      selected = Boolean(
-        anchor && (n.attr('id') === anchor || n.parent().attr('id') === anchor),
-      )
+      selected = Boolean(anchor && n.closest('[id]').attr('id') === anchor)
       title = clean(n.text()) || 'Section'
       buf.push(title)
       return
@@ -892,7 +914,17 @@ export function extract(html, url) {
       if (!stripProseLinks) buf.push(...links(n))
       return
     }
+    const prevSel = selected
+    const matchedAnchor = Boolean(anchor && n.attr('id') === anchor)
+    if (matchedAnchor) {
+      flush()
+      selected = true
+    }
     n.contents().each((_, child) => walk(child))
+    if (matchedAnchor) {
+      flush()
+      selected = prevSel
+    }
   }
   root.each((_, el) => walk(el))
   for (const el of siblingNotes) walk(el)
@@ -997,10 +1029,28 @@ export function preview(doc, query) {
     )
       ? 2
       : 0) +
-    ((s.content.match(/https?:\/\/\S+/g)?.length || 0) >= 5 &&
-    s.content.split('\n').length >= 8 &&
-    !/\b(?:1[0-9]|20)\d\d\b/.test(s.content.replace(/https?:\/\/\S+/g, ''))
-      ? -3
+    ((((s.content.match(/https?:\/\/\S+/g)?.length || 0) >= 2 &&
+      s.content.replace(/https?:\/\/\S+/g, '').trim().length < 90) ||
+      ((s.content.match(/https?:\/\/\S+/g)?.length || 0) >= 5 &&
+        s.content.split('\n').length >= 8 &&
+        !/\b(?:1[0-9]|20)\d\d\b/.test(
+          s.content.replace(/https?:\/\/\S+/g, ''),
+        ))) &&
+    !/\b(?:url|link|photo|portrait|image)\b/i.test(query)
+      ? -3.5
+      : 0) +
+    (doc.reference &&
+    /^(?:references|external links|see also|further reading|bibliography|works cited|notes)$/i.test(
+      s.title.trim(),
+    ) &&
+    !/\b(?:references?|citation|bibliography|links?)\b/i.test(query)
+      ? -4.5
+      : 0) +
+    (doc.reference &&
+    s === doc.slices[0] &&
+    weighted(body) > 0 &&
+    !/^(?:references|external links)$/i.test(s.title.trim())
+      ? 0.8
       : 0) +
     (doc.indexed &&
     s === doc.slices[0] &&
@@ -1033,7 +1083,8 @@ export function preview(doc, query) {
       ? 2
       : 0) +
     (doc.anchored?.has(s.slice_id) ? 3 : 0) +
-    applicability(s.content, target) +
+    (applicability(s.content, target) ||
+      (s.title ? applicability(s.title, target) : 0)) +
     (identifiers.size &&
     (
       s.content

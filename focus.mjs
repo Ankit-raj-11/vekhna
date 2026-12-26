@@ -100,13 +100,21 @@ function history(doc, query) {
           .trim(),
       }
   }
+  const isObjectOrMission =
+    /\b(?:telescope|observatory|bridge|tower|pyramid|museum|university|river|committee|prize|award|mission|spacecraft)\b/i.test(
+      doc.subject || '',
+    )
   const birthPat =
     /^(?:Born:\s*.*\d{4}|(?:[A-Z][a-z]+ \d{1,2}, \d{4}|\d{1,2} [A-Z][a-z]+ \d{4})\s+Born\b)/i
   const events = [
     [
       /birth|born/i,
       birthPat,
-      /\b(?:1[5-9]|20)\d\d\s*[–-]\s*(?:(?:[A-Z][a-z]+\s+\d{1,2},\s+)|\d{1,2}\s+[A-Z][a-z]+\s+)?(?:1[6-9]|20)\d\d\b/,
+      ...(isObjectOrMission
+        ? []
+        : [
+            /\b(?:1[5-9]|20)\d\d\s*[–-]\s*(?:(?:[A-Z][a-z]+\s+\d{1,2},\s+)|\d{1,2}\s+[A-Z][a-z]+\s+)?(?:1[6-9]|20)\d\d\b/,
+          ]),
     ],
     [
       /founded|founding|established/i,
@@ -129,13 +137,21 @@ function history(doc, query) {
     ],
     [/open|inaugurat/i, /\bopened\b.{0,80}\b(?:18|19|20)\d\d\b/i],
   ]
+  const isLaunchDoc = /launch|spitzer|telescope|observatory|spacecraft/i.test(
+    (doc.catalog || '') +
+      ' ' +
+      (doc.subject || '') +
+      ' ' +
+      (doc.slices[0]?.content || '').slice(0, 200),
+  )
+  const eventsFiltered = events
     .filter(([intent]) => intent.test(query))
     .sort(
       ([a], [b]) =>
-        Number(/launch/i.test(doc.catalog) && b.test('launch')) -
-        Number(/launch/i.test(doc.catalog) && a.test('launch')),
+        Number(isLaunchDoc && b.test('launch')) -
+        Number(isLaunchDoc && a.test('launch')),
     )
-  if (!events.length) return
+  if (!eventsFiltered.length) return
   const paragraphs = [...(doc.history || [])]
   if (/launch/i.test(query)) {
     const launch = (p) =>
@@ -163,7 +179,7 @@ function history(doc, query) {
         content: [named, born].join('\n'),
       }
   }
-  for (const [, ...pats] of events) {
+  for (const [, ...pats] of eventsFiltered) {
     for (const pat of pats) {
       const content = findLine(pat)
       if (content && content.length > 35)
@@ -533,40 +549,57 @@ function excerpts(doc, query) {
           /free tier includes/i.test(x.content),
       )
       if (idx >= 0) {
+        const eventLines = bare(all[idx].content)
+          .split('\n')
+          .filter(
+            (l) =>
+              /lambda event functions pricing|free tier includes|between 128 MB and 10,240 MB/i.test(
+                l,
+              ),
+          )
         const numericFree = all
           .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
           .find((line) => /free tier provides 1 million requests/i.test(line))
-        const body = [
-          bare(all[idx].content),
-          all[idx + 1] && bare(all[idx + 1].content),
-          numericFree,
-        ]
+        const body = [...eventLines, numericFree]
           .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 2200)
+          .join('\n')
+          .slice(0, 1500)
         return { kind: 'section', title: all[idx].title, content: body }
       }
     }
     if (/quotas|limits/i.test(topic)) {
       const s = all.find((x) => /128 MB to 10,240 MB/i.test(x.content))
-      if (s) return { kind: s.kind, title: s.title, content: bare(s.content) }
+      if (s) {
+        const extra = all
+          .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+          .find((line) => /single function can use up to 10,240 MB/i.test(line))
+        return {
+          kind: s.kind,
+          title: s.title,
+          content: [bare(s.content), extra].filter(Boolean).join('\n'),
+        }
+      }
     }
     if (/environment variables/i.test(topic)) {
-      const parts = all.filter((x) =>
-        /customer managed key|encrypting them at rest|server-side encryption at rest/i.test(
-          x.content,
-        ),
-      )
-      if (parts.length)
+      const rest = all.find((x) => /customer managed key/i.test(x.content))
+      const optAtRest = all
+        .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+        .find((line) =>
+          /specify your customer managed key for encryption at rest/i.test(line),
+        )
+      if (rest) {
+        const core = bare(rest.content)
+          .split('\n')
+          .filter((l) => !/key management service pricing/i.test(l))
         return {
           kind: 'section',
-          title: parts[0].title,
-          content: parts
-            .slice(0, 2)
-            .map((p) => bare(p.content))
-            .join('\n\n')
-            .slice(0, 2200),
+          title: rest.title,
+          content: [...core, optAtRest]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 1500),
         }
+      }
     }
   }
   const facets = [
@@ -652,18 +685,36 @@ function excerpts(doc, query) {
     const isolation = sentences.find((s) =>
       /isolates?.*(prevent|separate|sandbox)/i.test(s),
     )
-    const sharedProc = sentences.find((s) =>
-      /run many isolates within a single process/i.test(s),
-    )
     const cordons = allSentences.find((s) =>
       /cordons|namespaces and seccomp/i.test(s),
     )
-    const patchDef = allSentences.find((s) =>
-      /known as the patch gap/i.test(s),
+    const tierSep = allSentences.find((s) =>
+      /separating low-trusted Workers|not be scheduled in the same process as an Enterprise/i.test(
+        s,
+      ),
+    )
+    const tierExample = allSentences.find((s) =>
+      /Free plan will not be scheduled in the same process as an Enterprise customer/i.test(
+        s,
+      ),
+    )
+    const sandbox = allSentences.find((s) =>
+      /layer 2 sandbox uses Linux namespaces and seccomp/i.test(s),
+    )
+    const patchAuto = allSentences.find((s) =>
+      /the moment a V8 patch is published/i.test(s),
     )
     const patch = sentences.find((s) => /patch.*hours/i.test(s))
     if (isolation && patch)
-      content = [isolation, sharedProc, cordons, patchDef, patch]
+      content = [
+        isolation,
+        cordons,
+        tierSep,
+        tierExample !== tierSep ? tierExample : null,
+        sandbox,
+        patchAuto,
+        patch,
+      ]
         .filter(Boolean)
         .join('\n')
   } else if (/geography|namesake|named after/i.test(topic)) {

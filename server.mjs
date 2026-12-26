@@ -2,6 +2,7 @@ import { engineServer } from './http.mjs'
 import { createEngine } from './engine.mjs'
 import { readFileSync } from 'node:fs'
 
+process.env.SEARCH_ENRICH ??= '1'
 const index = process.env.SEARCH_INDEX
   ? JSON.parse(readFileSync(process.env.SEARCH_INDEX, 'utf8'))
   : []

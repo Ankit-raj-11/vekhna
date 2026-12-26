@@ -3,22 +3,29 @@ const months =
     ' ',
   )
 const pattern =
-  /\b(?:\d{4}[-/]\d\d[-/]\d\d|\d{1,2}\s+[a-z]{3,9}\.?\s+\d{4}|[a-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})\b/gi
+  /\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?\s+\d{4}|[a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\b/gi
 function iso(text) {
-  if (/^\d{4}[-/]/.test(text)) return text.replaceAll('/', '-')
+  if (/^\d{4}[-/]/.test(text)) {
+    const [y, m, d] = text.split(/[-/]/)
+    return [y, m.padStart(2, '0'), d.padStart(2, '0')].join('-')
+  }
   const parts = text.toLowerCase().replace(/[,.]/g, '').split(/\s+/)
   const month = parts.find((w) => /^[a-z]/.test(w))
   const number = months.findIndex((m) => m.startsWith(month.slice(0, 3))) + 1
   if (!number) return null
+  const day = (parts[0] === month ? parts[1] : parts[0]).replace(
+    /(?:st|nd|rd|th)$/,
+    '',
+  )
   return [
     parts[2],
     String(number).padStart(2, '0'),
-    (parts[0] === month ? parts[1] : parts[0]).padStart(2, '0'),
+    day.padStart(2, '0'),
   ].join('-')
 }
 function sameMonthRange(clause) {
   const m1 = clause.match(
-    /\b(\d{1,2})\s*(?:through|until|to|–|—|-)\s*(\d{1,2})\s+([a-z]{3,9})\.?\s+(\d{4})\b/i,
+    /\b(\d{1,2}(?:st|nd|rd|th)?)\s*(?:through|until|to|–|—|-)\s*(\d{1,2}(?:st|nd|rd|th)?)\s+([a-z]{3,9})\.?\s+(\d{4})\b/i,
   )
   if (m1) {
     const a = iso(`${m1[1]} ${m1[3]} ${m1[4]}`),
@@ -26,11 +33,27 @@ function sameMonthRange(clause) {
     if (a && b) return [a, b]
   }
   const m2 = clause.match(
-    /\b([a-z]{3,9})\.?\s+(\d{1,2})\s*(?:through|until|to|–|—|-)\s*(\d{1,2}),?\s+(\d{4})\b/i,
+    /\b([a-z]{3,9})\.?\s+(\d{1,2}(?:st|nd|rd|th)?)\s*(?:through|until|to|–|—|-)\s*(\d{1,2}(?:st|nd|rd|th)?),?\s+(\d{4})\b/i,
   )
   if (m2) {
     const a = iso(`${m2[1]} ${m2[2]} ${m2[4]}`),
       b = iso(`${m2[1]} ${m2[3]} ${m2[4]}`)
+    if (a && b) return [a, b]
+  }
+  const m3 = clause.match(
+    /\b(\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?)\s*(?:through|until|to|–|—|-)\s*(\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?),?\s+(\d{4})\b/i,
+  )
+  if (m3) {
+    const a = iso(`${m3[1]} ${m3[3]}`),
+      b = iso(`${m3[2]} ${m3[3]}`)
+    if (a && b) return [a, b]
+  }
+  const m4 = clause.match(
+    /\b([a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?)\s*(?:through|until|to|–|—|-)\s*([a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?),?\s+(\d{4})\b/i,
+  )
+  if (m4) {
+    const a = iso(`${m4[1]} ${m4[3]}`),
+      b = iso(`${m4[2]} ${m4[3]}`)
     if (a && b) return [a, b]
   }
   return null
@@ -41,7 +64,7 @@ export function asOf(query) {
 }
 function monthWindow(clause) {
   const m = clause.match(
-    /\b(?:during|for|in|throughout|effective|all of|month of)\s+([a-z]{3,9})\.?\s+(\d{4})\b/i,
+    /\b(?:during|for|in|throughout|effective|all of|month of)\s+(?:the\s+(?:month\s+of\s+)?)?([a-z]{3,9})\.?\s+(\d{4})\b/i,
   )
   if (!m) return null
   const idx = months.findIndex((x) =>
@@ -67,7 +90,7 @@ function clauseScore(clause, target) {
     for (let i = 0; i < dates.length - 1; i++) {
       const gap = clause.slice(dates[i].end, dates[i + 1].index)
       if (
-        /^\s*(?:[,;]?\s*(?:normal(?:\s+\w+){0,2}\s+)?(?:resum(?:es|ing)|reverts?|reverting|ends?|ending|expires?|expiring)(?:\s+on)?|through|until|to|and|–|—|-)\s*$/i.test(
+        /^\s*(?:[,;]?\s*(?:normal(?:\s+(?!\d{4}\b)[\w$%-]+){0,8}\s+)?(?:resum(?:es|ing)|reverts?|reverting|ends?|ending|expires?|expiring)(?:\s+on)?|through|until|to|and|–|—|-)\s*$/i.test(
           gap,
         )
       ) {
@@ -76,20 +99,25 @@ function clauseScore(clause, target) {
         const before = clause.slice(Math.max(0, dates[i].index - 20), dates[i].index)
         if (/\band\b/i.test(gap) && !/\b(?:between|from)\s*$/i.test(before))
           continue
-        return target >= d1 && target <= d2 ? 5 : -4
+        const active =
+          target >= d1 &&
+          (/\bresum(?:es|ing)|reverts?|reverting\b/i.test(gap)
+            ? target < d2
+            : target <= d2)
+        return active ? 5 : -4
       }
     }
   }
   let start, end
   for (const { value, prefix } of dates) {
     if (
-      /(?:through|until|expires?(?:\s+on)?|ending(?:\s+on)?|ends(?:\s+on)?|to|before|prior to|ceases?(?:\s+on)?|–|—|-)\s*[:\-]?\s*$/i.test(
+      /(?:through|until|expires?(?:\s+on)?|ending(?:\s+on)?|ends(?:\s+on)?|ceased?(?:\s+on)?|no later than|to|before|prior to|–|—|-)\s*[:\-]?\s*$/i.test(
         prefix,
       )
     )
       end = value
     else if (
-      /(?:effective(?:\s+(?:from|on|date|as of))?|valid(?:\s+(?:from|on))?|starting(?:\s+on)?|from|begins?(?:\s+on)?|beginning(?:\s+on)?|commences?(?:\s+on)?|in force(?:\s+(?:from|on))?|in effect(?:\s+(?:from|on))?|as of|takes effect(?:\s+on)?|applies(?:\s+(?:from|starting|on))?|on or after|resumes?(?:\s+on)?|reverts?(?:\s+on)?|changes?(?:\s+on)?)\s*[:\-]?\s*$/i.test(
+      /(?:effective(?:\s+(?:from|on|date|as of))?|with effect from|valid(?:\s+(?:from|on))?|starting(?:\s+on)?|runs from|from|begins?(?:\s+on)?|beginning(?:\s+on)?|commences?(?:\s+on)?|in force(?:\s+(?:from|on))?|in effect(?:\s+(?:from|on|starting))?|as of|takes effect(?:\s+on)?|applies(?:\s+(?:from|starting|on))?|on or after|resumes?(?:\s+on)?|reverts?(?:\s+on)?|changes?(?:\s+on)?)\s*[:\-]?\s*$/i.test(
         prefix,
       )
     )
