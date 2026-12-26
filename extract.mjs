@@ -435,15 +435,19 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           ? 'Customer review (unverified for recall or lot status)'
           : cleanSnippet || title
       const why = [
-        firsthand && 'First-hand test with reported quantities',
-        official && 'Primary-source indicators',
-        measured && 'Includes measurements',
+        firsthand && 'First-hand test',
+        official && 'Primary',
+        measured && 'Measured',
         match > 0 && 'Matches role',
-        hostile.test(text) ? 'Suspicious instructions detected' : safeSnippet,
+        hostile.test(text)
+          ? 'Suspicious text'
+          : official && !role && !recallQuery
+            ? ''
+            : safeSnippet,
       ]
         .filter(Boolean)
         .join('. ')
-        .slice(0, 240)
+        .slice(0, role ? 160 : recallQuery || hostile.test(text) ? 80 : 32)
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
@@ -861,7 +865,7 @@ export function extract(html, url) {
       const id = createHash('sha256')
         .update(url + kind + name + part)
         .digest('hex')
-        .slice(0, 20)
+        .slice(0, 8)
       if (selected) anchored.add(id)
       if (!ids.has(id)) {
         ids.add(id)
@@ -1270,10 +1274,10 @@ export function preview(doc, query) {
     }))
   const warnings = [...doc.warnings]
   while (Buffer.byteLength(JSON.stringify(outline)) > 64000) outline.pop()
-  if (outline.length < doc.slices.length)
+  if (outline.length < doc.slices.length && !doc.indexed)
     warnings.push({
       code: 'partial',
-      detail: 'Top match.',
+      detail: 'Top.',
     })
   return { outline, warnings }
 }

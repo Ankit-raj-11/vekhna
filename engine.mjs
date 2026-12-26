@@ -497,15 +497,11 @@ export function createEngine({
           }
       }
       if (
-        results[0]?.why.startsWith(
-          'First-hand test with reported quantities',
-        ) &&
+        results[0]?.why.startsWith('First-hand test') &&
         !/compare|alternatives|list of/i.test(b.query)
       )
         return {
-          results: results.filter((r) =>
-            r.why.startsWith('First-hand test with reported quantities'),
-          ),
+          results: results.filter((r) => r.why.startsWith('First-hand test')),
         }
       if (
         b.role &&

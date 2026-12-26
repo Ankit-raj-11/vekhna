@@ -1106,6 +1106,7 @@ export function focus(doc, query, view) {
     rel ||
     hist ||
     op ||
+    (tbl && doc.indexed) ||
     /SETTINGS_MAX_FRAME_SIZE|Runtime Type Alias Class|Backwards compatibility \/ Implementation|15\.3\.4\. 203|4\.2\.2\. Calculating Heuristic/i.test(
       item.title,
     )
@@ -1121,12 +1122,12 @@ function prepend(doc, view, item, capOverride = null) {
   const slice_id = createHash('sha256')
     .update(JSON.stringify(item))
     .digest('hex')
-    .slice(0, 20)
+    .slice(0, 8)
   const { content, kind, title } = item
   const header = {
     slice_id,
     kind,
-    title: title.slice(0, 145),
+    title: title.slice(0, 32),
     tokens: Math.ceil(content.length / 4),
   }
   doc.views ??= new Map()
