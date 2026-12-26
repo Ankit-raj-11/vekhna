@@ -415,6 +415,17 @@ export function extract(html, url) {
         '.infobox,.hatnote,.sidebar,.navbox,.mw-editsection,.metadata,.toc,.shortdescription,figure',
       )
       .remove()
+  const stripProseLinks =
+    wiki.length > 0 ||
+    /^(?:www\.)?(?:rfc-editor\.org|peps\.python\.org|postgresql\.org|iana\.org)$/i.test(
+      (() => {
+        try {
+          return new URL(url).hostname
+        } catch {
+          return ''
+        }
+      })(),
+    )
   const root = wiki.length ? wiki : $('main').length ? $('main') : $('body')
   // Customer reviews are not a source of official lot status. Keep the
   // visible product table and warn about attempts to direct the reader.
@@ -640,8 +651,8 @@ export function extract(html, url) {
         if (cleanBuf.length) add('section', title, cleanBuf.join(' '))
         return
       }
-      if (line) buf.push(line)
-      if (!wiki.length) buf.push(...links(n))
+      if (line) buf.push(stripProseLinks ? line.replace(/\s*[¶#]$/g, '') : line)
+      if (!stripProseLinks) buf.push(...links(n))
       return
     }
     n.contents().each((_, child) => walk(child))
@@ -777,6 +788,24 @@ export function preview(doc, query) {
     (s.content.toLowerCase().match(/\b[a-z]+[-_]\d+\b/g) || []).some((id) =>
       identifiers.has(id),
     )
+      ? 3
+      : 0) +
+    (doc.indexed &&
+    /\b(?:storage|precision|range|bytes|digits|MIBenum|status codes?)\b/i.test(
+      query,
+    ) &&
+    s.kind === 'table'
+      ? 3
+      : 0) +
+    (doc.indexed &&
+    /Author:.*Discussions-To:|^\s*(?:https?:\/\/\S+\s*){3,}$|Update history\s+Update 1|References\s+Copyright/is.test(
+      s.content,
+    )
+      ? -3
+      : 0) +
+    (doc.indexed &&
+    /\bframe[- ]size\b/i.test(query) &&
+    /\bSETTINGS_MAX_FRAME_SIZE\b/i.test(s.content)
       ? 3
       : 0) +
     (s.title === 'Untrusted text' ? -4 : 0) +

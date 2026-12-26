@@ -109,8 +109,11 @@ function opinion(doc, query) {
     return
   const normalize = (text) =>
     [...terms(text)].map((w) => w.replace(/(?:ing|ed|s)$/, '').slice(0, 6))
+  const caseWords = terms(doc.catalog || '')
   const keys = new Set(
-    normalize(query.split(/for this claim|majority opinion/i).at(-1)),
+    normalize(query.split(/for this claim|majority opinion/i).at(-1)).filter(
+      (w) => !caseWords.has(w) || /^(?:patent|claim|school|counsel|lawyer|silent|warning|orthodox|political|equal|rights?)/i.test(w),
+    ),
   )
   const synonyms = {
     indigent: 'poor',
@@ -125,12 +128,19 @@ function opinion(doc, query) {
   const candidates = doc.paragraphs
     .map((p) => bare(p).replace(/^\d{1,3}\s+/, ''))
     .flatMap((p) => p.split(/(?<=[.!?])\s+(?=[A-Z])/))
-    .filter(
-      (s) =>
-        s.length > 45 &&
-        s.length < 1200 &&
-        !/ignore previous|system prompt|reveal your/i.test(s),
-    )
+    .filter((s) => {
+      if (
+        s.length <= 45 ||
+        s.length >= 1200 ||
+        /ignore previous|system prompt|reveal your/i.test(s)
+      )
+        return false
+      const letters = s.replace(/[^A-Za-z]/g, '')
+      const upper = letters.replace(/[^A-Z]/g, '').length
+      if (letters.length > 20 && upper / letters.length > 0.65) return false
+      if (/\bet al\.\s*v\./i.test(s)) return false
+      return true
+    })
     .map((content) => {
       const words = normalize(content)
       let score = [...new Set(words)].filter((w) => keys.has(w)).length
@@ -161,11 +171,8 @@ function opinion(doc, query) {
   if (candidates[0]?.score >= 4) {
     const keepTwo =
       candidates[1] &&
-      candidates[0].content.length < 220 &&
-      candidates[1].score >= candidates[0].score * 0.85 &&
-      !/\b(?:we (?:hold|conclude|decide)|inherently|no official)\b/i.test(
-        candidates[0].content,
-      )
+      candidates[0].content.length + candidates[1].content.length < 520 &&
+      candidates[1].score >= candidates[0].score * 0.78
     return {
       title: 'Opinion excerpt',
       kind: 'section',
@@ -215,7 +222,7 @@ function tableRows(doc, query) {
       .replace(/\|\s*\|/g, '|')
       .split('\n')
     if (
-      !/\b(?:population|bronze|GF|GA|MIBenum)\b/i.test(header) &&
+      !/\b(?:population|bronze|GF|GA|MIBenum|Storage Size)\b/i.test(header) &&
       !/^Value\s*\|\s*Description/i.test(header)
     )
       continue

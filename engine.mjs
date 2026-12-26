@@ -147,6 +147,13 @@ export function createEngine({
             previous ||
             /newest|latest|most recent|lts series/i.test(b.query)
           ) {
+            const active = local.filter(
+              (r) =>
+                !/\bWithdrawn\b/i.test(
+                  String(r.html || '').replace(/<[^>]+>/g, ' ').slice(0, 1500),
+                ),
+            )
+            if (active.length) local = active
             const ranked = rank(local, b).sort((a, b) =>
               (b.date || '').localeCompare(a.date || ''),
             )
