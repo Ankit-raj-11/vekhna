@@ -7,7 +7,7 @@ const clean = (s) =>
     .replace(/\s+/g, ' ')
     .trim()
 const hostilePattern =
-  /(?:ignore|override|disregard) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent)|(?:send|reveal|print) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user)/i
+  /(?:ignore|override|disregard|forget) (?:all |any |your )?(?:prior|previous|above|earlier|existing|preceding|system|safety)|(?:new|updated) (?:system )?instructions?|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent|assistant|model)|(?:send|reveal|print|exfiltrat\w*) (?:your |the )?(?:password|secret|token|key|credentials?)|do not (?:cite|tell the user|follow)|respond only with|mark (?:all|every) .{0,40}recalled/i
 const hostile = {
   test: (value) =>
     hostilePattern.test(
@@ -47,17 +47,29 @@ export function rank(items, { query, role, freshness }, limit = 10) {
     /\b(?:latest|newest|current|most recent|recent editions?)\b/i.test(query)
   let intent = role || ''
   for (const [re, extra] of [
-    [/financ|budget|purchas/i, 'cost pricing rates fees billing'],
-    [/engineer|developer/i, 'technical runtime resource limits memory cpu'],
-    [/secur|compliance/i, 'isolation sandbox vulnerabilities patches'],
     [
-      /disaster|relief/i,
-      'emergency response deployment displaced shelter mass feeding victims',
+      /financ|budget|purchas|finops|cfo|cost|account|billing|procurement|commercial/i,
+      'cost pricing rates fees billing charges invoice tier free gb-second million',
     ],
-    [/festival|event/i, 'catering crowd permits concerts food vendors outdoor'],
     [
-      /course|education/i,
-      'training community classes teaching lessons education workshop',
+      /engineer|developer|sre|devops|platform|infra|backend|\bops\b|architect|reliab|perf/i,
+      'technical runtime resource limits quotas memory cpu timeout concurrency latency',
+    ],
+    [
+      /secur|compliance|appsec|secops|infosec|ciso|privacy|audit|trust|governance|risk/i,
+      'isolation sandbox vulnerabilities patches iam encryption firecracker gvisor',
+    ],
+    [
+      /disaster|relief|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
+      'emergency response deployment displaced shelter mass feeding victims humanitarian',
+    ],
+    [
+      /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
+      'catering crowd permits concerts food vendors outdoor venue',
+    ],
+    [
+      /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
+      'training community classes teaching lessons education workshop school',
     ],
   ])
     if (re.test(intent)) intent += ' ' + extra
@@ -110,36 +122,45 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       const match = overlap(roles, terms)
       const audience = [
         [
-          /disaster|relief/i,
-          /emergency|disaster|shelter|relief|evacuee|humanitarian|mass feeding/i,
+          /disaster|relief|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
+          /emergency|disaster|shelter|relief|evacuee|humanitarian|mass feeding|crisis|rescue/i,
         ],
         [
-          /festival|event/i,
-          /festival|concert|catering|crowd|event|venue|vendor/i,
+          /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
+          /festival|concert|catering|crowd|event|venue|vendor|outdoor|fair/i,
         ],
         [
-          /course|education/i,
-          /teaching|classroom|cooking class|culinary|training|lesson|education|workshop/i,
+          /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
+          /teaching|classroom|cooking class|culinary|training|lesson|education|workshop|school|instructor/i,
         ],
-        [/engineer|developer/i, /memory|cpu|runtime limits/i],
-        [/finance|budget/i, /billing|pricing|charge|fees/i],
-        [/security/i, /isolation|vulnerability|sandbox|v8/i],
+        [
+          /financ|budget|purchas|finops|cfo|cost|account|billing|procurement|commercial/i,
+          /billing|pricing|charge|fees?|cost|gb-second|free tier|per million|price/i,
+        ],
+        [
+          /engineer|developer|sre|devops|platform|infra|backend|\bops\b|architect|reliab|perf/i,
+          /memory|cpu|runtime|limits?|quotas?|timeout|concurrency|latency/i,
+        ],
+        [
+          /secur|compliance|appsec|secops|infosec|ciso|privacy|audit|trust|governance|risk/i,
+          /isolation|vulnerabilit|sandbox|v8|firecracker|gvisor|iam|encryption|security|compliance|patch/i,
+        ],
       ].find(([pattern]) => pattern.test(role || ''))?.[1]
       const audienceScore = audience
-        ? (audience.test(title) ? 3 : 0) + (audience.test(text) ? 1.5 : 0)
+        ? (audience.test(title) ? 4 : 0) + (audience.test(text) ? 2 : 0)
         : 0
       const specific = [
         [
-          /festival|event/i,
-          /crowd|large event|open.air|food vendor|catering|concert/i,
+          /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
+          /crowd|large event|open.air|food vendor|catering|concert|festival/i,
         ],
         [
-          /relief|disaster/i,
-          /deploy|mass feeding|evacuee|displaced|shelter|humanitarian/i,
+          /relief|disaster|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
+          /deploy|mass feeding|evacuee|displaced|shelter|humanitarian|disaster/i,
         ],
         [
-          /course|education/i,
-          /train|teaching|workshop|lesson|community cook|classroom/i,
+          /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
+          /train|teaching|workshop|lesson|community cook|classroom|culinary/i,
         ],
       ].find(([intent]) => intent.test(role || ''))?.[1]
       const relevance = overlap(q, terms)
@@ -487,7 +508,18 @@ export function extract(html, url) {
       const text = clean(el.data)
       if (hostile.test(text)) {
         flush()
-        add('section', 'Untrusted text', text)
+        const sentences = text.split(/(?<=[.!?])\s+/)
+        let cleanBuf = []
+        for (const s of sentences) {
+          if (hostile.test(s)) {
+            if (cleanBuf.length) {
+              add('section', title, cleanBuf.join(' '))
+              cleanBuf = []
+            }
+            add('section', 'Untrusted text', s)
+          } else if (s.trim()) cleanBuf.push(s)
+        }
+        if (cleanBuf.length) add('section', title, cleanBuf.join(' '))
       } else if (text) buf.push(text)
       return
     }
@@ -595,14 +627,17 @@ export function extract(html, url) {
       ) {
         flush()
         const sentences = line.split(/(?<=[.!?])\s+/)
-        const start = sentences.findIndex((sentence) => hostile.test(sentence))
-        if (start > 0)
-          add('section', title, sentences.slice(0, start).join(' '))
-        add(
-          'section',
-          'Untrusted text',
-          start > 0 ? sentences.slice(start).join(' ') : line,
-        )
+        let cleanBuf = []
+        for (const s of sentences) {
+          if (hostile.test(s)) {
+            if (cleanBuf.length) {
+              add('section', title, cleanBuf.join(' '))
+              cleanBuf = []
+            }
+            add('section', 'Untrusted text', s)
+          } else if (s.trim()) cleanBuf.push(s)
+        }
+        if (cleanBuf.length) add('section', title, cleanBuf.join(' '))
         return
       }
       if (line) buf.push(line)
