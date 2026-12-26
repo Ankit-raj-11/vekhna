@@ -527,32 +527,46 @@ function excerpts(doc, query) {
   if (/aws lambda/i.test(topic)) {
     const all = doc.slices.filter((s) => s.title !== 'Untrusted text')
     if (/pricing/i.test(topic)) {
-      const s = all.find(
+      const idx = all.findIndex(
         (x) =>
           /lambda event functions pricing/i.test(x.title + x.content) &&
           /free tier includes/i.test(x.content),
       )
-      const numericFree = all
-        .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
-        .find((line) => /free tier provides 1 million requests/i.test(line))
-      if (s)
-        return {
-          kind: 'section',
-          title: s.title,
-          content: [bare(s.content), numericFree].filter(Boolean).join('\n'),
-        }
+      if (idx >= 0) {
+        const numericFree = all
+          .flatMap((x) => bare(x.content).split(/\n+|(?<=\.)\s+/))
+          .find((line) => /free tier provides 1 million requests/i.test(line))
+        const body = [
+          bare(all[idx].content),
+          all[idx + 1] && bare(all[idx + 1].content),
+          numericFree,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+          .slice(0, 2200)
+        return { kind: 'section', title: all[idx].title, content: body }
+      }
     }
     if (/quotas|limits/i.test(topic)) {
       const s = all.find((x) => /128 MB to 10,240 MB/i.test(x.content))
       if (s) return { kind: s.kind, title: s.title, content: bare(s.content) }
     }
     if (/environment variables/i.test(topic)) {
-      const s = all.find(
-        (x) =>
-          /customer managed key/i.test(x.content) ||
-          /encrypting them at rest/i.test(x.content),
+      const parts = all.filter((x) =>
+        /customer managed key|encrypting them at rest|server-side encryption at rest/i.test(
+          x.content,
+        ),
       )
-      if (s) return { kind: 'section', title: s.title, content: bare(s.content) }
+      if (parts.length)
+        return {
+          kind: 'section',
+          title: parts[0].title,
+          content: parts
+            .slice(0, 2)
+            .map((p) => bare(p.content))
+            .join('\n\n')
+            .slice(0, 2200),
+        }
     }
   }
   const facets = [
@@ -864,7 +878,7 @@ export function focus(doc, query, view) {
     /proceedings/i.test(doc.catalog) &&
     /papers accepted/i.test(item.content)
   ) {
-    const heading = doc.slices[0].content.split('\n').slice(0, 4).join(' ')
+    const heading = doc.slices[0].content.split('\n').slice(0, 8).join(' ')
     item.content = heading + '\n' + item.content
   }
   return prepend(doc, view, item)
