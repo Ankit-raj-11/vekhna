@@ -605,7 +605,12 @@ export function extract(html, url) {
         ) {
           inReviewsSection = true
           reviewLevel = level
-        } else if (level <= reviewLevel) {
+        } else if (
+          level <= reviewLevel ||
+          /(?:official|notice|bulletin|recall|safety|product|spec|lots?|batch|allergen|deadline|policy)/i.test(
+            node.text(),
+          )
+        ) {
           inReviewsSection = false
         }
         return

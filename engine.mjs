@@ -356,7 +356,7 @@ export function createEngine({
                     (measurement ? measurement.content + ' ' + text : text)
                   )
                     .replace(/https?:\/\/\S+/g, '')
-                    .slice(0, 850),
+                    .slice(0, b.role ? 1800 : 850),
                 )
               }
             } catch {

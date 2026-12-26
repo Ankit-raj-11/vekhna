@@ -275,8 +275,37 @@ function tableRows(doc, query) {
   const groups = new Map()
   for (const slice of doc.slices) {
     if (slice.kind !== 'table' || slice.title === 'Untrusted text') continue
-    const [header, ...rows] = bare(slice.content)
+    const rawLines = bare(slice.content)
       .replace(/of(?=\d{4})/gi, 'of ')
+      .split('\n')
+    const rawHeader = rawLines[0] || ''
+    if (/\bMIBenum\b/i.test(rawHeader) && inferredCodes.length) {
+      const hCols = rawHeader.split('|').map((x) => x.trim().toLowerCase())
+      const nameIdx = hCols.indexOf('name')
+      const mibIdx = hCols.indexOf('mibenum')
+      if (nameIdx >= 0 && mibIdx >= 0) {
+        const key = slice.title + '\nName | MIBenum'
+        const group = groups.get(key) || {
+          title: slice.title,
+          header: 'Name | MIBenum',
+          rows: new Set(),
+          score: 0,
+        }
+        groups.set(key, group)
+        for (const r of rawLines.slice(1)) {
+          const cols = r.split('|').map((x) => x.trim())
+          const name = cols[nameIdx] || ''
+          const mib = cols[mibIdx] || ''
+          if (inferredCodes.includes(name.toLowerCase()) && /^\d+$/.test(mib)) {
+            group.rows.add(`${name} | ${mib}`)
+            group.score = 10 + group.rows.size * 3
+          }
+        }
+        continue
+      }
+    }
+    const [header, ...rows] = rawLines
+      .join('\n')
       .replace(/\|[ \t]*\|/g, '|')
       .split('\n')
     const isStats = /\b(?:population|bronze|GF|GA)\b/i.test(header)
@@ -579,7 +608,9 @@ function excerpts(doc, query) {
       content = rows.filter(Boolean).join('\n')
   } else if (/pricing|billing/i.test(topic)) {
     const price = lines.find((s) => /minimum charge/i.test(s))
-    const header = lines.find((s) => /Requests.*Duration.*CPU/i.test(s))
+    const header = lines
+      .find((s) => /Requests.*Duration.*CPU/i.test(s))
+      ?.replace(/Requests\d+(?:,\s*\d+)*/g, 'Requests')
     const row = lines.find((s) => /additional million/i.test(s))
     if (price && header && row)
       content = [
