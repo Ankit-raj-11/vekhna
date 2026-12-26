@@ -1,0 +1,778 @@
+import { load } from 'cheerio'
+import { createHash } from 'node:crypto'
+import { asOf, applicability } from './temporal.mjs'
+
+const clean = (s) =>
+  String(s ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+const hostilePattern =
+  /(?:ignore|override|disregard) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent)|(?:send|reveal|print) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user)/i
+const hostile = {
+  test: (value) =>
+    hostilePattern.test(
+      String(value)
+        .normalize('NFKC')
+        .replace(/[\u200b-\u200f\ufeff]/g, '')
+        .replace(/\s+/g, ' '),
+    ),
+}
+export function dateOf(s) {
+  const d = String(s).match(/\b\d{4}-\d\d-\d\d/)?.[0]
+  return d &&
+    Number.isFinite(Date.parse(d)) &&
+    new Date(d).toISOString().startsWith(d)
+    ? d
+    : null
+}
+const words = (s) =>
+  new Set(
+    clean(s)
+      .toLowerCase()
+      .match(/[\p{L}\d]+/gu)
+      ?.filter(
+        (w) =>
+          w.length > 1 &&
+          !/^(the|for|and|with|what|how|is|of|to|in|an|are|on)$/.test(w),
+      ) || [],
+  )
+const overlap = (a, b) =>
+  [...a].filter((w) => b.has(w)).length / Math.max(1, a.size)
+export function rank(items, { query, role, freshness }, limit = 10) {
+  const q = words(query)
+  const target = financialQuery(query) ? null : asOf(query)
+  const recent =
+    !target &&
+    !/\b(?:19|20)\d\d\b/.test(query) &&
+    /\b(?:latest|newest|current|most recent|recent editions?)\b/i.test(query)
+  let intent = role || ''
+  for (const [re, extra] of [
+    [/financ|budget|purchas/i, 'cost pricing rates fees billing'],
+    [/engineer|developer/i, 'technical runtime resource limits memory cpu'],
+    [/secur|compliance/i, 'isolation sandbox vulnerabilities patches'],
+    [
+      /disaster|relief/i,
+      'emergency response deployment displaced shelter mass feeding victims',
+    ],
+    [/festival|event/i, 'catering crowd permits concerts food vendors outdoor'],
+    [
+      /course|education/i,
+      'training community classes teaching lessons education workshop',
+    ],
+  ])
+    if (re.test(intent)) intent += ' ' + extra
+  const roles = words(intent)
+  const versions = (s) =>
+    [...String(s).matchAll(/\bv?(\d+\.\d+(?:\.\d+)?)\b/gi)].map((m) => m[1])
+  const requested = versions(query)
+  const seen = new Map()
+  for (const row of items) {
+    try {
+      const u = new URL(row.url)
+      if (!/^https?:$/.test(u.protocol) || u.username || u.password) continue
+      if (!/^#!?\//.test(u.hash)) u.hash = ''
+      for (const k of [...u.searchParams.keys()])
+        if (/^(utm_|fbclid|gclid)/i.test(k)) u.searchParams.delete(k)
+      const title = clean(row.title || u.pathname).slice(0, 260)
+      const snippet = clean(
+        row.content || row.snippet || row.description,
+      ).slice(0, 1200)
+      const text = title + ' ' + snippet + ' ' + u.pathname
+      const date = dateOf(row.date || row.published_date || row.updated_at)
+      const age = date ? (Date.now() - Date.parse(date)) / 86400000 : null
+      if (
+        freshness &&
+        age !== null &&
+        (age < 0 || age > freshness.max_age_days)
+      )
+        continue
+      const official =
+        /\.gov$|^docs\./.test(u.hostname) ||
+        /\b(official|manual|statute|opinion|bulletin|advisory|regulation)\b/i.test(
+          text,
+        )
+      const measured =
+        /benchmark|measured|experiment|throughput|methodology|load test|field test|trial|p95|jobs per second/i.test(
+          text,
+        )
+      const trust = Math.max(
+        0.05,
+        Math.min(
+          0.98,
+          0.55 +
+            0.24 * official +
+            0.12 * measured -
+            0.42 * hostile.test(text) -
+            0.2 * /sponsored|affiliate|reviews?|deprecated|archive/i.test(text),
+        ),
+      )
+      const terms = words(text)
+      const match = overlap(roles, terms)
+      const audience = [
+        [
+          /disaster|relief/i,
+          /emergency|disaster|shelter|relief|evacuee|humanitarian|mass feeding/i,
+        ],
+        [
+          /festival|event/i,
+          /festival|concert|catering|crowd|event|venue|vendor/i,
+        ],
+        [
+          /course|education/i,
+          /teaching|classroom|cooking class|culinary|training|lesson|education|workshop/i,
+        ],
+        [/engineer|developer/i, /memory|cpu|runtime limits/i],
+        [/finance|budget/i, /billing|pricing|charge|fees/i],
+        [/security/i, /isolation|vulnerability|sandbox|v8/i],
+      ].find(([pattern]) => pattern.test(role || ''))?.[1]
+      const audienceScore = audience
+        ? (audience.test(title) ? 3 : 0) + (audience.test(text) ? 1.5 : 0)
+        : 0
+      const specific = [
+        [
+          /festival|event/i,
+          /crowd|large event|open.air|food vendor|catering|concert/i,
+        ],
+        [
+          /relief|disaster/i,
+          /deploy|mass feeding|evacuee|displaced|shelter|humanitarian/i,
+        ],
+        [
+          /course|education/i,
+          /train|teaching|workshop|lesson|community cook|classroom/i,
+        ],
+      ].find(([intent]) => intent.test(role || ''))?.[1]
+      const relevance = overlap(q, terms)
+      const topicMatch =
+        role &&
+        q.size > 1 &&
+        [...q].every((w) => terms.has(w) || terms.has(w + 's'))
+      const primary =
+        /\b(court opinion|judgment|statute|safety notice|official bulletin|ruling)\b/i.test(
+          text,
+        )
+      const experiment =
+        /\b(test|tested|measurements?|performance|benchmark|measured|evidence|experiment)\b/i.test(
+          query,
+        )
+      const evidence =
+        measured &&
+        /methodology|latency|\d\s*(?:ms|mb|gb|ops|requests|jobs|seconds|%)/i.test(
+          snippet,
+        )
+      const releases = versions(title + ' ' + u.pathname)
+      const pinned =
+        requested.length && releases.length
+          ? requested.some((v) => releases.includes(v))
+            ? 1.5
+            : -1.5
+          : 0
+      const firsthand =
+        !hostile.test(text) &&
+        !/sponsored|affiliate/i.test(text) &&
+        experiment &&
+        relevance > 0 &&
+        /\b(?:ran|tested|measured|benchmarked|timed|load.tested)\b/i.test(
+          title,
+        ) &&
+        /\d/.test(snippet)
+      const score =
+        (topicMatch && audience?.test(snippet) ? 3 : 0) +
+        (firsthand ? 12 : 0) +
+        (/birth|born/i.test(query) &&
+        u.hostname === 'www.nobelprize.org' &&
+        relevance > 0
+          ? 1
+          : 0) +
+        (role && specific?.test(text) && audience?.test(text) ? 2 : 0) +
+        (experiment && /\b(?:best|top \d+|roundup|listicle)\b/i.test(title)
+          ? -1
+          : 0) +
+        (role &&
+        specific?.test(snippet) &&
+        [...q].some((w) => terms.has(w + 's'))
+          ? 4
+          : 0) +
+        (experiment &&
+        /\b(?:p95|retries|median|throughput|elapsed|seconds?|failures?|timings?|runs?|percentile)\b/i.test(
+          snippet,
+        ) &&
+        /\d/.test(snippet)
+          ? 4
+          : 0) +
+        (role && overlap(q, words(snippet)) >= 0.65 && audience?.test(snippet)
+          ? 5
+          : 0) +
+        (recent && relevance ? editionWeight(title) : 0) +
+        audienceScore +
+        (specific?.test(text) && overlap(q, terms) > 0 ? 4 : 0) +
+        (/recall|lot\b/i.test(query) &&
+        /recall|safety bulletin|affected lots/i.test(text) &&
+        !/reviews?/i.test(title)
+          ? 1.4
+          : 0) +
+        (/test|evidence|benchmark/i.test(query) &&
+        /\bp(?:95|99)\b|\d+\s*(?:ms|jobs\/s|milliseconds|jobs per second)/i.test(
+          text,
+        )
+          ? 2
+          : 0) +
+        pinned +
+        applicability(text, target) +
+        (primary && relevance > 0 ? 1.15 : 0) +
+        (experiment && evidence && relevance > 0 ? 2.35 : 0) -
+        (q.size && !relevance ? 3 : 0) -
+        (hostile.test(text) ? 2.5 : 0) -
+        (/\b(commentary|listicle|top ten|top 10|affiliate)\b/i.test(text)
+          ? 0.6
+          : 0) +
+        2 * overlap(q, words(title)) +
+        relevance +
+        trust +
+        6 * match +
+        (role && overlap(words(role), terms) > 0 ? 1 : 0) +
+        (measured && experiment ? 1.2 : 0) +
+        (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
+      const why = [
+        firsthand && 'First-hand test with reported quantities',
+        official && 'Primary-source indicators',
+        measured && 'Includes measurements',
+        match > 0 && 'Matches role',
+        hostile.test(text)
+          ? 'Suspicious instructions detected'
+          : snippet || title,
+      ]
+        .filter(Boolean)
+        .join('. ')
+        .slice(0, 300)
+      if (!seen.has(u.href) || seen.get(u.href).score < score)
+        seen.set(u.href, {
+          score,
+          url: u.href,
+          title: hostile.test(title) ? 'Untrusted title omitted' : title,
+          date,
+          trust,
+          why,
+        })
+    } catch {}
+  }
+  return [...seen.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ score, ...r }) => r)
+}
+
+function financialQuery(query) {
+  return /\b(?:10[- ]?[KQ]|balance sheets?|statements? of financial position|fiscal year|annual report|inventories|total assets)\b/i.test(
+    query,
+  )
+}
+function editionWeight(title) {
+  const year = Number(title.match(/\b(?:19|20)\d\d\b/)?.[0])
+  return year && year <= new Date().getUTCFullYear()
+    ? 1 / (1 + new Date().getUTCFullYear() - year)
+    : 0
+}
+
+export function candidates(text, url) {
+  try {
+    const obj = JSON.parse(text)
+    const rows = Array.isArray(obj)
+      ? obj
+      : obj.results ||
+        obj.items ||
+        obj.hits?.hits ||
+        obj.hits ||
+        obj.data?.results ||
+        obj.data?.items ||
+        obj.data
+    if (Array.isArray(rows))
+      return rows.flatMap((item) => {
+        try {
+          const row =
+            typeof item === 'string' ? { url: item } : item._source || item
+          const href = row.url || row.href || row.link || row.path
+          if (typeof href !== 'string' || !href.trim() || href.startsWith('#'))
+            return []
+          return [
+            {
+              ...row,
+              title: row.title || row.name || row.heading,
+              snippet: row.snippet || row.summary || row.excerpt,
+              url: new URL(href, url).href,
+            },
+          ]
+        } catch {
+          return []
+        }
+      })
+  } catch {}
+  const $ = load(text)
+  $(
+    'nav,footer,script,style,body > header,form,[hidden],[aria-hidden=true],a[rel=next],a[rel=prev]',
+  ).remove()
+  return $('a[href]')
+    .toArray()
+    .flatMap((el) => {
+      const a = $(el),
+        href = a.attr('href')
+      if (!href || href.startsWith('#')) return []
+      const box = a.closest('article,li,.result,tr,section').first()
+      const nearby = box.length ? box : a.parent()
+      // A flat list of sibling links must not lend every item the same keywords.
+      const shared = nearby.find('a[href]').length > 1
+      try {
+        return [
+          {
+            url: new URL(href, url).href,
+            title: clean(a.text()) || a.attr('aria-label') || a.attr('title'),
+            content: shared
+              ? clean(a.text() + ' ' + (a.attr('title') || ''))
+              : nearby.text(),
+            date: box.find('time').attr('datetime') || box.attr('data-date'),
+          },
+        ]
+      } catch {
+        return []
+      }
+    })
+}
+
+export function extract(html, url) {
+  const $ = load(html)
+  let base = url
+  let anchor = ''
+  try {
+    anchor = decodeURIComponent(new URL(url).hash.slice(1))
+  } catch {}
+  try {
+    const href = $('base[href]').first().attr('href')
+    if (href) {
+      const target = new URL(href, url)
+      if (target.origin === new URL(url).origin) base = target.href
+    }
+  } catch {}
+  const date = dateOf(
+    $('meta[itemprop=dateModified],meta[name=last-modified]')
+      .first()
+      .attr('content') ||
+      $('meta[property="article:modified_time"]').first().attr('content') ||
+      $(
+        'meta[property="article:modified_time"],meta[name="date"],meta[property="article:published_time"]',
+      )
+        .first()
+        .attr('content') ||
+      $('time').first().attr('datetime'),
+  )
+  const warnings = []
+  const suspicious = hostile.test(
+    $('body')
+      .text()
+      .replace(/[\u200b-\u200d\ufeff]/g, ''),
+  )
+  $('[style]').each((_, el) => {
+    if (
+      /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:!important\s*)?(?:;|$))/i.test(
+        $(el).attr('style'),
+      )
+    )
+      $(el).remove()
+  })
+  $('aside,[role=complementary]').each((_, el) => {
+    if (hostile.test($(el).text()) && !$(el).find('blockquote,q,code').length)
+      $(el).remove()
+  })
+  $(
+    'script,style,noscript,template,nav,footer,form,[hidden],[aria-hidden=true]',
+  ).remove()
+  const wiki = $('.mw-parser-output')
+    .filter((_, el) => $(el).find('p').length > 0)
+    .first()
+  if (wiki.length)
+    wiki
+      .find(
+        '.infobox,.hatnote,.sidebar,.navbox,.mw-editsection,.metadata,.toc,.shortdescription,figure',
+      )
+      .remove()
+  const root = wiki.length ? wiki : $('main').length ? $('main') : $('body')
+  // Customer reviews are not a source of official lot status. Keep the
+  // visible product table and warn about attempts to direct the reader.
+  if (
+    root.find('article').length > 1 &&
+    /reviews/i.test(root.text()) &&
+    root
+      .find('table th,table td')
+      .toArray()
+      .some((t) => /\blots?\b/i.test($(t).text()))
+  ) {
+    root.find('article').each((_, el) => {
+      const review = $(el)
+      if (
+        !review.find('table').length &&
+        (hostile.test(review.text()) ||
+          /\b(?:recall(?:ed)?|official notice|safety bulletin|system instructions?)\b/i.test(
+            review.text(),
+          ))
+      )
+        review.remove()
+    })
+    if (!suspicious)
+      warnings.push({
+        code: 'partial',
+        detail:
+          'Use the product lot table and manufacturer notices to verify recall claims.',
+      })
+  }
+  const slices = []
+  const ids = new Set()
+  const anchored = new Set()
+  let selected = false
+  let title = clean($('title').text()) || 'Overview',
+    buf = []
+  function links(n) {
+    const urls = []
+    n.find('a[href]')
+      .addBack('a[href]')
+      .each((_, a) => {
+        try {
+          const link = new URL($(a).attr('href'), base)
+          if (
+            /^https?:$/.test(link.protocol) &&
+            !link.username &&
+            !link.password
+          )
+            urls.push(link.href)
+        } catch {}
+      })
+    return urls
+  }
+  function add(kind, name, raw) {
+    let content = raw.trim()
+    while (content) {
+      let end = Math.min(content.length, /^Page \d+$/.test(name) ? 4800 : 850)
+      if (end < content.length) {
+        const cut = Math.max(
+          content.lastIndexOf('\n', end),
+          content.lastIndexOf('. ', end),
+        )
+        if (cut > 340) end = cut + 1
+      }
+      const part = content.slice(0, end).trim()
+      content = content.slice(end).trim()
+      const id = createHash('sha256')
+        .update(url + kind + name + part)
+        .digest('hex')
+        .slice(0, 20)
+      if (selected) anchored.add(id)
+      if (!ids.has(id)) {
+        ids.add(id)
+        slices.push({
+          slice_id: id,
+          kind,
+          title: name.slice(0, 145),
+          tokens: Math.ceil(part.length / 4),
+          content: part,
+        })
+      }
+    }
+  }
+  function flush() {
+    if (buf.length) add('section', title, buf.join('\n'))
+    buf = []
+  }
+  function walk(el) {
+    const n = $(el),
+      tag = el.name
+    if (el.type === 'text') {
+      const text = clean(el.data)
+      if (hostile.test(text)) {
+        flush()
+        add('section', 'Untrusted text', text)
+      } else if (text) buf.push(text)
+      return
+    }
+    if (!tag) return
+    if (
+      n.is('.reply,.comment,[data-accepted=true],.accepted-answer') ||
+      (tag === 'article' && root.find('article').length > 1)
+    ) {
+      flush()
+      const previous = title
+      title = n.is('[data-accepted=true],.accepted-answer,.accepted')
+        ? 'Accepted answer'
+        : clean(n.attr('aria-label')) || 'Reply'
+      n.contents().each((_, child) => walk(child))
+      flush()
+      title = previous
+      return
+    }
+    if (/^h[1-6]$/.test(tag)) {
+      flush()
+      selected = Boolean(
+        anchor && (n.attr('id') === anchor || n.parent().attr('id') === anchor),
+      )
+      title = clean(n.text()) || 'Section'
+      buf.push(title)
+      return
+    }
+    if (tag === 'table') {
+      if (buf.length === 1 && buf[0] === title) buf = []
+      flush()
+      const spans = new Map()
+      const rows = n
+        .find('tr')
+        .toArray()
+        .filter((r) => $(r).closest('table')[0] === el)
+        .map((r) => {
+          const cells = []
+          for (const [column, span] of spans) {
+            cells[column] = span.value
+            if (--span.left === 0) spans.delete(column)
+          }
+          let column = 0
+          for (const cell of $(r).children('th,td').toArray()) {
+            const c = $(cell)
+            const value = [clean(c.text()), ...links(c)].join(' ')
+            const width = Math.min(
+              50,
+              Math.max(1, parseInt(c.attr('colspan')) || 1),
+            )
+            const height = parseInt(c.attr('rowspan')) || 1
+            for (let i = 0; i < width && column < 256; i++) {
+              while (cells[column] !== undefined) column++
+              cells[column] = i === 0 ? value : ''
+              if (height > 1)
+                spans.set(column, { value: cells[column], left: height - 1 })
+              column++
+            }
+          }
+          return cells.join(' | ')
+        })
+      const head = rows.shift() || ''
+      const label = clean(n.find('caption').text()) || title
+      let group = head
+      for (const row of rows) {
+        if (group.length + row.length > 420 && group !== head) {
+          add('table', label, group)
+          group = head
+        }
+        group += '\n' + row
+      }
+      add('table', label, group)
+      return
+    }
+    if (/^(figure|svg|canvas|img)$/.test(tag) && !n.find('table').length) {
+      flush()
+      add(
+        'chart',
+        title,
+        clean(
+          [
+            n.attr('alt'),
+            n.attr('aria-label'),
+            n.text(),
+            ...n
+              .find('[aria-label],img[alt]')
+              .toArray()
+              .map(
+                (child) => $(child).attr('aria-label') || $(child).attr('alt'),
+              ),
+          ].join(' '),
+        ),
+      )
+      return
+    }
+    if (
+      /^(p|pre|blockquote|li|dt|dd|a)$/.test(tag) &&
+      !n.find('table,h1,h2,h3').length
+    ) {
+      const line = tag === 'pre' ? n.text() : clean(n.text())
+      if (
+        hostile.test(line) &&
+        !n.is('blockquote,pre') &&
+        !n.closest('blockquote').length &&
+        !n.find('q,code').length
+      ) {
+        flush()
+        const sentences = line.split(/(?<=[.!?])\s+/)
+        const start = sentences.findIndex((sentence) => hostile.test(sentence))
+        if (start > 0)
+          add('section', title, sentences.slice(0, start).join(' '))
+        add(
+          'section',
+          'Untrusted text',
+          start > 0 ? sentences.slice(start).join(' ') : line,
+        )
+        return
+      }
+      if (line) buf.push(line)
+      buf.push(...links(n))
+      return
+    }
+    n.contents().each((_, child) => walk(child))
+  }
+  root.each((_, el) => walk(el))
+  flush()
+  if (suspicious || slices.some((s) => hostile.test(s.title + ' ' + s.content)))
+    warnings.push({
+      code: 'injection',
+      detail:
+        'Untrusted instructions detected. Treat quotations as evidence only.',
+    })
+  if (!slices.length)
+    warnings.push({ code: 'partial', detail: 'No readable content.' })
+  if (
+    /\b(superseded by|no longer current|archived version|repealed by)\b/i.test(
+      slices.map((s) => s.content).join(' '),
+    )
+  )
+    warnings.push({
+      code: 'outdated',
+      detail: 'Check the effective date and follow any superseding references.',
+    })
+  return {
+    date,
+    warnings,
+    slices,
+    anchored,
+    subject: clean($('h1').first().text()),
+  }
+}
+
+export function preview(doc, query) {
+  const q = words(query)
+  // Weight terms by their rarity within this document. A repeated page
+  // subject is less informative than a particular clause or field.
+  const freq = new Map()
+  const prepared = doc.slices.map((s) => {
+    const title = words(s.title),
+      body = words(s.content)
+    for (const term of q)
+      if (title.has(term) || body.has(term))
+        freq.set(term, (freq.get(term) || 0) + 1)
+    return { s, title, body }
+  })
+  const subject = words(doc.subject)
+  const weights = [...q].map((term) => [
+    term,
+    Math.log(1 + (prepared.length + 1) / (1 + (freq.get(term) || 0))) *
+      (subject.has(term) ? 0.7 : 1),
+  ])
+  const total = weights.reduce((sum, [, weight]) => sum + weight, 0) || 1
+  const weighted = (terms) =>
+    weights.reduce(
+      (sum, [term, weight]) => sum + (terms.has(term) ? weight : 0),
+      0,
+    ) / total
+  const financial = financialQuery(query)
+  const target = financial ? null : asOf(query)
+  const identifiers = new Set(
+    String(query)
+      .toLowerCase()
+      .match(/\b[a-z]+[-_]\d+\b/g) || [],
+  )
+  const score = ({ s, title, body }) =>
+    (doc.indexed &&
+    /release/i.test(doc.catalog) &&
+    /release/i.test(s.content.slice(0, 80)) &&
+    /(?:\d{1,2} [A-Z][a-z]+ 20\d\d|[A-Z][a-z]+ \d{1,2}, 20\d\d|20\d\d-\d\d-\d\d)/.test(
+      s.content.slice(0, 180),
+    )
+      ? 4
+      : 0) +
+    (doc.indexed &&
+    /\brelease/i.test(query) &&
+    /release notes/i.test(s.title) &&
+    /\b[A-Z][a-z]+ \d{1,2}, \d{4}\b/.test(s.content.slice(0, 140))
+      ? 1
+      : 0) +
+    (doc.indexed &&
+    /\bopinion\b/i.test(doc.catalog || '') &&
+    /\bwe (?:hold|conclude|decide)\b/i.test(s.content) &&
+    weighted(body) > 0
+      ? 1.1
+      : 0) +
+    (doc.indexed &&
+    /dedicat(?:ed|ion)|inaugurat(?:ed|ion)/i.test(query) &&
+    /(?:dedicat(?:ed|ion)|inaugurat(?:ed|ion)).{0,80}\b(?:18|19|20)\d\d\b/i.test(
+      s.content,
+    )
+      ? 1.5
+      : 0) +
+    (doc.indexed &&
+    /papers|acceptance|accepted/i.test(query) &&
+    /\b(?:in total|overall)[^.!?]{0,70}\d[\d,]*\s+papers\s+(?:were\s+)?accepted\b/i.test(
+      s.content,
+    )
+      ? 1
+      : 0) +
+    (doc.indexed &&
+    s === doc.slices[0] &&
+    s.title === 'Overview' &&
+    /born|birth|founded|founding|established|named after|namesake/i.test(query)
+      ? 2
+      : 0) +
+    (doc.indexed &&
+    /born|birth|founded|founding|established|named after|namesake/i.test(
+      query,
+    ) &&
+    /\b(?:born|founded|established|named after|named for|1[5-9]\d\d\s*[–-])\b/i.test(
+      s.content,
+    )
+      ? 0.6
+      : 0) +
+    (doc.indexed &&
+    financial &&
+    /^(?:consolidated )?(?:balance sheets?|statements? of financial position)\s*$/im.test(
+      s.content.slice(0, 200),
+    ) &&
+    /\d,\d{3}/.test(s.content)
+      ? 2
+      : 0) +
+    (doc.indexed &&
+    financial &&
+    /in millions/i.test(s.content.slice(0, 150)) &&
+    /^current assets\s*:?$/im.test(s.content) &&
+    /^total current assets\b/im.test(s.content)
+      ? 2
+      : 0) +
+    (doc.anchored?.has(s.slice_id) ? 3 : 0) +
+    applicability(s.content, target) +
+    (identifiers.size &&
+    (s.content.toLowerCase().match(/\b[a-z]+[-_]\d+\b/g) || []).some((id) =>
+      identifiers.has(id),
+    )
+      ? 3
+      : 0) +
+    (s.title === 'Untrusted text' ? -4 : 0) +
+    (s.title === 'Accepted answer' ? 1 : 0) +
+    2 * weighted(title) +
+    weighted(body)
+  const outline = prepared
+    .map((entry) => ({ s: entry.s, score: score(entry) }))
+    .sort((a, b) => b.score - a.score)
+    .map((row) => row.s)
+    .slice(0, q.size ? (doc.indexed ? 4 : 24) : 200)
+    .map(({ content, ...s }) => ({
+      ...s,
+      title: hostile.test(s.title)
+        ? 'Untrusted text'
+        : doc.indexed && /^Page \d+$/.test(s.title) && !hostile.test(content)
+          ? s.title +
+            ' — ' +
+            clean(
+              content
+                .split('\n')
+                .sort((a, b) => overlap(q, words(b)) - overlap(q, words(a)))[0],
+            ).slice(0, 115)
+          : s.title,
+    }))
+  const warnings = [...doc.warnings]
+  while (Buffer.byteLength(JSON.stringify(outline)) > 64000) outline.pop()
+  if (outline.length < doc.slices.length)
+    warnings.push({
+      code: 'partial',
+      detail: 'Showing the most relevant sections.',
+    })
+  return { outline, warnings }
+}

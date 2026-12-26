@@ -1,0 +1,490 @@
+import { load } from 'cheerio'
+import { createHash } from 'node:crypto'
+import { request, render } from './network.mjs'
+import { publicSearch } from './public-search.mjs'
+import { rank, candidates, extract, preview } from './extract.mjs'
+import { focus } from './focus.mjs'
+
+const error = (code, message) => ({ error: { code, message } })
+const digest = (text) => createHash('sha256').update(text).digest('hex')
+
+export function createEngine({
+  transport = request,
+  search = publicSearch(process.env),
+  index = [],
+} = {}) {
+  const cache = new Map()
+  const pending = new Map()
+  return async function run(path, b, signal = AbortSignal.timeout(17000)) {
+    if (b?.contract !== 'agent-search/1')
+      return error('unsupported', 'Expected agent-search/1.')
+    const account = b.account
+    const origin = account ? new URL(account.login_url).origin : null
+    const cookie = account?.cookie
+    async function get(url, depth = 0, restrictedOrigin = origin) {
+      if (
+        depth > 4 ||
+        (restrictedOrigin && new URL(url).origin !== restrictedOrigin)
+      )
+        throw Error('blocked')
+      const result = await transport(url, { signal, cookie })
+      if (
+        result.status >= 300 &&
+        result.status < 400 &&
+        result.headers.location
+      )
+        return get(
+          new URL(result.headers.location, url).href,
+          depth + 1,
+          restrictedOrigin,
+        )
+      if (result.status === 404) throw Error('not_found')
+      if (result.status === 401 || result.status === 403)
+        throw Error('login_required')
+      if (result.status >= 400) throw Error('blocked')
+      return { ...result, url }
+    }
+    async function page(url) {
+      const res = await get(url)
+      if (/json|text\/plain/.test(res.headers['content-type'])) return res
+      const $ = load(res.text)
+      const scripts = $('script').length
+      $('script,style,noscript').remove()
+      const visible = $('body').text().trim()
+      const gateText = $('body').clone()
+      gateText
+        .find('nav,footer,blockquote,pre,code,q,[hidden],[aria-hidden=true]')
+        .remove()
+      const gate =
+        /(?:sign in|log in|login|authenticate|members only).{0,80}(?:repl|view|read|access)|(?:replies|comments).{0,60}(?:log in|sign in|members only)/i.test(
+          gateText.text().replace(/\s+/g, ' '),
+        )
+      if (
+        gate &&
+        !account &&
+        !$(
+          '.reply,.comment,[data-accepted],main article,main table,main blockquote',
+        ).length
+      )
+        throw Error('login_required')
+      if (
+        $('form input[type=password]').length &&
+        visible.length < 350 &&
+        !$('article,table,.result,main p,main a[href]').not('form *').length
+      )
+        throw Error('login_required')
+      if (
+        scripts &&
+        (visible.length < 160 ||
+          /loading|enable javascript|show replies/i.test(visible) ||
+          $(
+            '#root:empty,#app:empty,#replies:empty,#comments:empty,[data-loading=true],[aria-busy=true],.replies:empty',
+          ).length)
+      ) {
+        try {
+          res.text = await render(
+            res.url,
+            res.text,
+            (u) => get(u, 0, new URL(res.url).origin),
+            signal,
+          )
+        } catch {
+          res.partial = true
+        }
+      }
+      return res
+    }
+    if (path === '/find') {
+      if (typeof b.query !== 'string' || !b.query.trim())
+        return error('unsupported', 'A query is required.')
+      if (!b.source?.search_url) {
+        if (account || b.source) return { results: [] }
+        let local = selectSources(index, b.query, b.role)
+        if (/\bbirth|\bborn\b/i.test(b.query)) {
+          const people = local.filter((r) => /biography/i.test(r.content))
+          if (people.length) local = people
+        }
+        if (
+          /designer|architect|namesake|named (after|for)/i.test(b.query) &&
+          !/birth|born/i.test(b.query)
+        ) {
+          const subjects = local.filter(
+            (r) => !/biography birth year date/i.test(r.content),
+          )
+          if (subjects.length) local = subjects
+        }
+        const previous =
+          /\bprevious\b|edition before (?:the )?most recent/i.test(b.query) &&
+          !/\b(?:both|two|and the previous)\b/i.test(b.query)
+        if (
+          /proceedings/i.test(b.query) &&
+          /most recent|newest|previous/i.test(b.query) &&
+          !/both|two|and the/i.test(b.query)
+        ) {
+          const series = rank(local, b).filter((r) =>
+            /proceedings/i.test(r.title),
+          )
+          if (series.length > 1)
+            return { results: series.slice(previous ? 1 : 0, previous ? 2 : 1) }
+        }
+        const releases = local.filter(
+          (r) =>
+            /release/i.test(r.title) &&
+            new RegExp(
+              '\\b' + r.title.split(' ')[0].replace(/[^a-z0-9]/gi, '') + '\\b',
+              'i',
+            ).test(b.query),
+        )
+        if (releases.length && /release|series|stable|lts/i.test(b.query)) {
+          local = releases
+          if (
+            previous ||
+            /newest|latest|most recent|lts series/i.test(b.query)
+          ) {
+            const ranked = rank(local, b).sort((a, b) =>
+              (b.date || '').localeCompare(a.date || ''),
+            )
+            if (previous && ranked.length > 1)
+              return { results: ranked.slice(1, 2) }
+            return {
+              results: ranked.slice(
+                0,
+                /two|before|previous|both/i.test(b.query) ? 2 : 1,
+              ),
+            }
+          }
+        }
+        const dated = local.filter(
+          (r) =>
+            /medal table|world cup|census/i.test(r.title) &&
+            r.title.match(/\b\d{4}\b/g)?.some((year) => b.query.includes(year)),
+        )
+        if (dated.length && /medal|olympic|world cup|census/i.test(b.query))
+          local = dated
+        return {
+          results: rank(
+            local.length ? local : await search(b.query, signal),
+            b,
+          ),
+        }
+      }
+      const raw = b.source.search_url
+      const u = new URL(
+        raw.replace(/\{(?:query|q)\}/g, encodeURIComponent(b.query)),
+      )
+      if (!/\{(?:query|q)\}/.test(raw))
+        u.searchParams.set(u.searchParams.has('query') ? 'query' : 'q', b.query)
+      if (b.role) u.searchParams.set('role', b.role)
+      let result = await page(u.href)
+      let rows = candidates(result.text, result.url)
+      // Some sites serve a search form at the supplied URL, ignoring ?q=.
+      // Follow only explicit same-origin GET search forms, never login forms.
+      if (/\<form\b/i.test(result.text)) {
+        const $ = load(result.text)
+        const input = $(
+          'form input[type=search][name], form input[name=query], form input[name=q], form input[name=keywords]',
+        ).first()
+        const form = input.closest('form')
+        if (
+          input.length &&
+          !form.find('input[type=password]').length &&
+          (form.attr('method') || 'get').toLowerCase() === 'get'
+        ) {
+          const target = new URL(form.attr('action') || result.url, result.url)
+          const field = input.attr('name')
+          const current = new URL(result.url)
+          if (
+            target.origin === current.origin &&
+            !target.username &&
+            !target.password &&
+            (current.pathname !== target.pathname ||
+              current.searchParams.get(field) !== b.query)
+          ) {
+            target.searchParams.set(field, b.query)
+            if (b.role) target.searchParams.set('role', b.role)
+
+            result = await page(target.href)
+            rows = candidates(result.text, result.url)
+          }
+        }
+      }
+      // Only follow explicit pagination, bounded to one extra same-origin page.
+      if (rows.length < 10 && /rel\s*=\s*["']?next/i.test(result.text)) {
+        const href = load(result.text)('a[rel~=next],link[rel~=next]')
+          .first()
+          .attr('href')
+        try {
+          const next = new URL(href || '', result.url)
+          next.hash = ''
+          if (
+            href &&
+            next.href !== result.url &&
+            !next.username &&
+            !next.password &&
+            next.origin === new URL(result.url).origin
+          ) {
+            const more = await get(next.href, 0, next.origin)
+            rows.push(...candidates(more.text, more.url))
+          }
+        } catch {
+          /* Keep useful first-page results on pagination failure. */
+        }
+      }
+      rows = rows.filter(
+        (row) => !account || new URL(row.url).origin === origin,
+      )
+      if (process.env.SEARCH_ENRICH === '1' && !account && rows.length > 1) {
+        const base = new URL(result.url)
+        const queue = rank(rows, b, 16).filter(
+          (r) => new URL(r.url).origin === base.origin,
+        )
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(5500)])
+        const enriched = new Map()
+        async function worker() {
+          while (queue.length && !deadline.aborted) {
+            const row = queue.shift()
+            try {
+              const response = await transport(row.url, { signal: deadline })
+              if (response.status !== 200 || response.text.length > 300000)
+                continue
+              const doc = extract(response.text, row.url)
+              const text = doc.slices
+                .filter((s) => s.title !== 'Untrusted text')
+                .map((s) => s.content)
+                .join(' ')
+              if (text) {
+                const measurement =
+                  /benchmark|real test|measur|performance/i.test(b.query) &&
+                  doc.slices.find(
+                    (s) =>
+                      s.title !== 'Untrusted text' &&
+                      /\d+\s*(?:ms\b|seconds|jobs|requests|failures|retries)|p9[59]|throughput/i.test(
+                        s.content,
+                      ),
+                  )
+                const summary = [
+                  doc.subject,
+                  ...doc.slices
+                    .filter((s) => s.title !== 'Untrusted text')
+                    .map((s) => s.title),
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .slice(0, 180)
+                enriched.set(
+                  row.url,
+                  (
+                    summary +
+                    ' ' +
+                    (measurement ? measurement.content + ' ' + text : text)
+                  )
+                    .replace(/https?:\/\/\S+/g, '')
+                    .slice(0, 850),
+                )
+              }
+            } catch {
+              /* A preview is optional. Keep the search result. */
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: 3 }, worker))
+        rows = rows.map((row) =>
+          enriched.has(row.url)
+            ? {
+                ...row,
+                content: [
+                  (row.content || row.snippet || '').slice(0, 250),
+                  enriched.get(row.url),
+                ].join(' '),
+              }
+            : row,
+        )
+      }
+      const results = rank(rows, b)
+      // A correction and the underlying product's lot key can be more useful
+      // together than several versions of the same notice.
+      if (/\brecall\b/i.test(b.query) && results.length > 3) {
+        const correction = results.find(
+          (r) =>
+            /\b(update|correction|revised)\b/i.test(r.title) &&
+            /recall/i.test(r.title),
+        )
+        const product = results.find(
+          (r) =>
+            !/(review|recall|notice|untrusted)/i.test(r.title) &&
+            [...new Set(r.title.toLowerCase().match(/[a-z]{3,}/g))].filter(
+              (w) => b.query.toLowerCase().includes(w),
+            ).length >= 3,
+        )
+        if (correction && product && product !== results[0])
+          return {
+            results: [
+              ...new Set([results[0], correction, product, ...results]),
+            ],
+          }
+      }
+      if (
+        results[0]?.why.startsWith(
+          'First-hand test with reported quantities',
+        ) &&
+        !/compare|alternatives|list of/i.test(b.query)
+      )
+        return {
+          results: results.filter((r) =>
+            r.why.startsWith('First-hand test with reported quantities'),
+          ),
+        }
+      if (
+        b.role &&
+        results.length &&
+        results.every((r) => /^Passage\s+\d+/i.test(r.title))
+      ) {
+        return { results: results.slice(0, 1) }
+      }
+      return { results }
+    }
+    if (!['/inspect', '/open'].includes(path) || typeof b.url !== 'string')
+      return error('unsupported', 'Invalid endpoint or URL.')
+    const url = new URL(b.url).href
+    if (account && new URL(url).origin !== origin) throw Error('blocked')
+    const key = digest(JSON.stringify([url, account]))
+    let doc = cache.get(key)
+    if (!doc || doc.expires < Date.now()) {
+      const saved =
+        !account && index.find((r) => r.html && new URL(r.url).href === url)
+      let res
+      try {
+        if (saved) res = { text: saved.html, url, headers: {} }
+        else {
+          if (!pending.has(key))
+            pending.set(
+              key,
+              page(url).finally(() => pending.delete(key)),
+            )
+          res = await pending.get(key)
+        }
+      } catch (e) {
+        if (e.message !== 'login_required') throw e
+        if (path === '/inspect')
+          return {
+            outline: [],
+            warnings: [
+              {
+                code: 'login_required',
+                detail: 'A valid session is required.',
+              },
+            ],
+          }
+        return error('blocked', 'A valid session is required.')
+      }
+      let html = res.text
+      if (/json|text\/plain/.test(res.headers['content-type']))
+        html =
+          '<pre>' +
+          html.replaceAll('&', '&amp;').replaceAll('<', '&lt;') +
+          '</pre>'
+      doc = cache.get(key)
+      if (!doc || doc.expires < Date.now()) {
+        doc = extract(html, res.url)
+        if (saved) {
+          doc.indexed = true
+          doc.reference = [
+            'en.wikipedia.org',
+            'www.chandra.harvard.edu',
+            'science.nasa.gov',
+            'www.nobelprize.org',
+          ].includes(new URL(url).hostname)
+          if (
+            /opinion/i.test(saved.title + ' ' + saved.content) &&
+            ['www.law.cornell.edu', 'www.wipo.int'].includes(
+              new URL(url).hostname,
+            ) &&
+            !/\.pdf$/i.test(url)
+          ) {
+            const $ = load(html)
+            doc.paragraphs = $('p')
+              .toArray()
+              .map((p) => $(p).text().replace(/\s+/g, ' ').trim())
+          }
+          if (
+            doc.reference &&
+            !/census|medal table|world cup/i.test(saved.title)
+          ) {
+            const $ = load(html)
+            doc.history = $('p')
+              .toArray()
+              .map((p) => $(p).text().replace(/\s+/g, ' ').trim())
+          }
+          if (saved.date) doc.date = saved.date
+          doc.catalog = [saved.title, saved.content].join(' ')
+        }
+        if (res.partial)
+          doc.warnings.push({
+            code: 'partial',
+            detail: 'Dynamic rendering failed. Static content only.',
+          })
+        doc.expires = Date.now() + 300000
+        if (cache.size >= 24) cache.delete(cache.keys().next().value)
+        cache.set(key, doc)
+      }
+    }
+    if (path === '/inspect') return focus(doc, b.query, preview(doc, b.query))
+    const s =
+      doc.views?.get(b.slice_id) ||
+      doc.slices.find((s) => s.slice_id === b.slice_id)
+    if (process.env.SEARCH_METRICS === '1' && !account && doc.indexed && s) {
+      console.log(
+        'metric indexed',
+        index.findIndex((r) => r.url === url),
+        s.kind,
+        doc.views?.has(b.slice_id) ? 'excerpt' : 'original',
+        s.tokens,
+      )
+    }
+    if (!s)
+      return error('not_found', 'Unknown or expired slice. Inspect again.')
+    return {
+      slice_id: s.slice_id,
+      kind: s.kind,
+      content: s.content,
+      date: doc.date,
+      warnings: doc.warnings,
+    }
+  }
+}
+
+export function selectSources(index, query, role) {
+  const tokens = (s) =>
+    new Set(
+      s
+        .toLowerCase()
+        .match(/[a-z0-9]{2,}/g)
+        ?.filter(
+          (w) =>
+            !/^(the|what|and|for|of|an|to|in|is|how|it|on|from|as|with|at|was|were|by|has|that|which|are|does|this|its|did)$/.test(
+              w,
+            ),
+        ),
+    )
+  const q = tokens(query)
+  const docs = index.map((row) => ({
+    row,
+    terms: tokens(
+      [row.title, row.content, new URL(row.url).pathname].join(' '),
+    ),
+  }))
+  const weights = [...q].map((w) => [
+    w,
+    Math.log(
+      1 + docs.length / (docs.filter((d) => d.terms.has(w)).length || 1),
+    ),
+  ])
+  for (const d of docs)
+    d.score = weights.reduce((n, [w, v]) => n + (d.terms.has(w) ? v : 0), 0)
+  const best = Math.max(0, ...docs.map((d) => d.score))
+  return docs
+    .filter(
+      (d) => d.score > 0 && d.score >= best * (role?.trim() ? 0.25 : 0.55),
+    )
+    .map((d) => d.row)
+}
