@@ -36,8 +36,15 @@ const words = (s) =>
           !/^(the|for|and|with|what|how|is|of|to|in|an|are|on)$/.test(w),
       ) || [],
   )
-const overlap = (a, b) =>
-  [...a].filter((w) => b.has(w)).length / Math.max(1, a.size)
+const stem = (w) =>
+  w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w
+const overlap = (a, b) => {
+  const bStem = new Set([...b].map(stem))
+  return (
+    [...a].filter((w) => b.has(w) || bStem.has(stem(w))).length /
+    Math.max(1, a.size)
+  )
+}
 export function rank(items, { query, role, freshness }, limit = 10) {
   const q = words(query)
   const target = financialQuery(query) ? null : asOf(query)
@@ -137,10 +144,14 @@ export function rank(items, { query, role, freshness }, limit = 10) {
             0.24 * official +
             0.12 * measured -
             0.42 * hostile.test(text) -
-            0.2 * /sponsored|affiliate|reviews?|deprecated|archive/i.test(text),
+            0.2 *
+              /sponsored|affiliate|(?<!launch[- ]|production[- ]|security[- ]|architecture[- ]|design[- ]|peer[- ]|code[- ])\breviews?\b|deprecated|archive/i.test(
+                text,
+              ),
         ),
       )
       const terms = words(text)
+      const stemmedTerms = new Set([...terms].map(stem))
       const match = overlap(roles, terms)
       const audience = [
         [
@@ -182,7 +193,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:culinary training|cooking training|vocational training|teaching|workshops?|lessons?|community cook|classrooms?|culinary|students?|curriculum|cooking courses?|cooking class(?:es)?|educators?|learners?|recipes?|hands-on|demonstrations?|knife skills|nutrition|instructors?|home economics)\b/i,
+          /\b(?:culinary (?:training|school|class(?:es)?|courses?|education|workshops?|skills?|programs?|arts?|instruction|students?|instructors?)|cooking training|teaching|workshops?|lessons?|community cook|classrooms?|students?|curriculum|cooking courses?|cooking class(?:es)?|cooking programs?|educators?|learners?|recipes?|hands-on|demonstrations?|knife skills|nutrition|instructors?|home economics)\b/i,
         ],
       ]
       const matchedSpec = specific.find(([intent]) => intent.test(role || ''))
@@ -194,10 +205,24 @@ export function rank(items, { query, role, freshness }, limit = 10) {
             intent !== matchedSpec[0] && pat.test(text) && !specPattern.test(text),
         )
       const relevance = overlap(q, terms)
+      const definitional =
+        Boolean(role) &&
+        /^(?:what (?:is|are)|define|explain)\b/i.test(query.trim())
       const topicMatch =
         role &&
         q.size > 1 &&
-        [...q].every((w) => terms.has(w) || terms.has(w + 's'))
+        [...q].every((w) => terms.has(w) || stemmedTerms.has(stem(w)))
+      const qPhrase = clean(query)
+        .toLowerCase()
+        .replace(/^(?:what (?:is|are) (?:a |an |the )?|define |explain )/i, '')
+        .trim()
+      const phraseMatch =
+        definitional &&
+        qPhrase.length >= 6 &&
+        new RegExp(
+          qPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?\\b',
+          'i',
+        ).test(text)
       const primary =
         /\b(court opinion|judgment|statute|safety notice|official bulletin|ruling)\b/i.test(
           text,
@@ -256,6 +281,8 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       )
       const score =
         (modifierMismatch ? -6 : 0) +
+        (definitional && !otherSpec && phraseMatch ? 3 : 0) +
+        (definitional && !otherSpec && topicMatch ? 3 : 0) +
         (topicMatch && audience?.test(snippet) ? 3 : 0) +
         (firsthand ? 12 : 0) +
         (/birth|born/i.test(query) &&
@@ -293,7 +320,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           : 0) +
         (role &&
         specPattern?.test(snippet) &&
-        [...q].some((w) => terms.has(w + 's'))
+        [...q].some((w) => stemmedTerms.has(stem(w)))
           ? 4
           : 0) +
         (experiment &&
@@ -337,6 +364,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         (roleWords.length && overlap(words(roleWords.join(' ')), terms) > 0 ? 1 : 0) +
         (measured && experiment ? 1.2 : 0) +
         (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
+      const cleanSnippet = clean(snippet.replace(/https?:\/\/\S+/g, ' '))
       const safeSnippet =
         recallQuery &&
         isReviewPage &&
@@ -344,7 +372,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           snippet,
         )
           ? 'Customer review (unverified for recall or lot status)'
-          : snippet || title
+          : cleanSnippet || title
       const why = [
         firsthand && 'First-hand test with reported quantities',
         official && 'Primary-source indicators',
@@ -454,6 +482,18 @@ export function candidates(text, url) {
           .map((x) => $(x).attr('href')),
       )
       const shared = distinctHrefs.size > 1
+      const spacedText = (node) => {
+        const clone = node.clone()
+        clone.find('a[href]').each((_, link) => {
+          const href = $(link).attr('href') || ''
+          if (/^https?:\/\//i.test($(link).text().trim()) || /^https?:\/\//i.test(href) && $(link).text().trim() === href)
+            $(link).remove()
+        })
+        clone.find('br,p,div,li,tr,td,th,h1,h2,h3,h4,h5,h6,time,span').each((_, el) => {
+          $(el).before(' ').after(' ')
+        })
+        return clean(clone.text())
+      }
       try {
         return [
           {
@@ -461,7 +501,7 @@ export function candidates(text, url) {
             title: clean(a.text()) || a.attr('aria-label') || a.attr('title'),
             content: shared
               ? clean(a.text() + ' ' + (a.attr('title') || ''))
-              : nearby.text(),
+              : spacedText(nearby),
             date: box.find('time').attr('datetime') || box.attr('data-date'),
           },
         ]
@@ -739,7 +779,15 @@ export function extract(html, url) {
   function add(kind, name, raw) {
     let content = raw.trim()
     while (content) {
-      let end = Math.min(content.length, /^Page \d+$/.test(name) ? 4800 : 850)
+      const isChronologyTable =
+        kind === 'table' &&
+        /\b(?:ordinance|adopted|takes effect|suspends?|amendment|statute|register)\b/i.test(
+          content,
+        )
+      let end = Math.min(
+        content.length,
+        /^Page \d+$/.test(name) ? 4800 : isChronologyTable ? 1600 : 850,
+      )
       if (end < content.length) {
         const cut = Math.max(
           content.lastIndexOf('\n', end),
@@ -864,9 +912,15 @@ export function extract(html, url) {
         })
       const head = rows.shift() || ''
       const label = clean(n.find('caption').text()) || title
+      const maxTableChunk =
+        /\b(?:ordinance|adopted|takes effect|suspends?|amendment|statute|register)\b/i.test(
+          label + '\n' + head + '\n' + rows.join('\n'),
+        ) && !/\b(?:lots?|batch(?:es)?|bags?|sku|serial|allergens?)\b/i.test(head)
+          ? 1200
+          : 420
       let group = head
       for (const row of rows) {
-        if (group.length + row.length > 420 && group !== head) {
+        if (group.length + row.length > maxTableChunk && group !== head) {
           add('table', label, group)
           group = head
         }
@@ -1101,8 +1155,13 @@ export function preview(doc, query) {
       : 0) +
     (s.kind === 'section' &&
     doc.slices.length > 1 &&
-    s.content.trim().length <= s.title.trim().length + 4 &&
-    s.content.trim() === s.title.trim()
+    (s.content.trim() === s.title.trim() ||
+      (s.content.trim().length <= s.title.trim().length + 40 &&
+        s.content.trim().startsWith(s.title.trim()) &&
+        /\b(?:19|20)\d\d\b/.test(
+          s.content.trim().slice(s.title.trim().length),
+        ) &&
+        doc.slices.some((o) => o !== s && (o.kind === 'table' || o.content.length > 120))))
       ? -4
       : 0) +
     (/\bNavigate to:/i.test(s.content) &&

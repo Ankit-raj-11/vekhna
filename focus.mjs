@@ -160,17 +160,31 @@ function history(doc, query) {
         : 0
     paragraphs.sort((a, b) => launch(b) - launch(a))
   }
-  const findLine = (pat) => {
+  const findLine = (pat, withRoleSentence = false) => {
     for (const s of paragraphs) {
       const lines = bare(s)
         .replace(/\s*\[\d{1,3}\]/g, '')
         .split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])/)
       const i = lines.findIndex((line) => pat.test(line))
-      if (i >= 0 && lines[i].trim().length > 30) return lines[i].trim()
+      if (i >= 0 && lines[i].trim().length > 30) {
+        const first = lines[i].trim()
+        if (
+          withRoleSentence &&
+          i + 1 < lines.length &&
+          !/\b(?:astrophysicists?|physicists?|engineers?|architects?|chemists?|biologists?|scientists?)\b/i.test(
+            first,
+          ) &&
+          /\b(?:astrophysicists?|physicists?|engineers?|architects?|chemists?|biologists?|scientists?)\b/i.test(
+            lines[i + 1],
+          )
+        )
+          return first + ' ' + lines[i + 1].trim()
+        return first
+      }
     }
   }
   if (birthIntent && namesakeIntent) {
-    const named = findLine(/\b(?:named (?:after|for)|in honor of)\b/i)
+    const named = findLine(/\b(?:named (?:after|for)|in honor of)\b/i, true)
     const born = findLine(birthPat)
     if (named && born)
       return {
@@ -181,18 +195,18 @@ function history(doc, query) {
   }
   for (const [, ...pats] of eventsFiltered) {
     for (const pat of pats) {
-      const content = findLine(pat)
-      if (content && content.length > 35)
+      const content = findLine(pat, namesakeIntent)
+      if (content && content.length > 35) {
+        const needsSubject =
+          (birthIntent || /launch/i.test(query)) &&
+          doc.subject &&
+          !content.toLowerCase().includes(doc.subject.toLowerCase())
         return {
           kind: 'section',
           title: doc.subject || 'History',
-          content:
-            birthIntent &&
-            doc.subject &&
-            !content.toLowerCase().includes(doc.subject.toLowerCase())
-              ? doc.subject + '\n' + content
-              : content,
+          content: needsSubject ? doc.subject + '\n' + content : content,
         }
+      }
     }
   }
 }
@@ -705,6 +719,9 @@ function excerpts(doc, query) {
       /the moment a V8 patch is published/i.test(s),
     )
     const patch = sentences.find((s) => /patch.*hours/i.test(s))
+    const patchDay = allSentences.find((s) =>
+      /before the end of the US work day/i.test(s),
+    )
     if (isolation && patch)
       content = [
         isolation,
@@ -714,6 +731,7 @@ function excerpts(doc, query) {
         sandbox,
         patchAuto,
         patch,
+        patchDay !== patch ? patchDay : null,
       ]
         .filter(Boolean)
         .join('\n')

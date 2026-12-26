@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEngine } from './engine.mjs'
+import { extract, preview, rank } from './extract.mjs'
 const contract = 'agent-search/1'
 test('local catalog selects a role-specific source despite plan wording', async () => {
   const index = [
@@ -1167,4 +1168,120 @@ test('H-MH-07 mission article does not mistake nested telescope years for birth 
     slice_id: ins.outline[0].slice_id,
   })
   assert.match(op.content, /25 August 2003/)
+})
+
+test('H-FV-01 keeps multi-row ordinance register table intact and above date-only stub', () => {
+  const html = `<html><body><main>
+    <h1>Register of ordinances: deposits</h1>
+    <p>1 December 2026</p>
+    <table>
+      <tr><th>Ordinance</th><th>Adopted</th><th>Takes effect</th><th>Summary</th></tr>
+      <tr><td>122/BC</td><td>2025-11-04</td><td>2026-01-01</td><td>Furnished flat deposit: 12 weeks</td></tr>
+      <tr><td>129/BC</td><td>2026-03-17</td><td>2026-05-01</td><td>Furnished flat deposit: 18 weeks</td></tr>
+      <tr><td>136/BC</td><td>2026-07-09</td><td>2026-09-01</td><td>Furnished flat deposit: 13 weeks</td></tr>
+      <tr><td>143/BC</td><td>2026-10-02</td><td>2026-10-15</td><td>Suspends ordinance 136/BC until further notice; the figure in force before it applies again</td></tr>
+      <tr><td>151/BC</td><td>2026-11-01</td><td>2027-01-01</td><td>Furnished flat deposit: 6 weeks from next year</td></tr>
+      <tr><td>152/BC</td><td>2026-11-15</td><td>2026-12-01</td><td>Ends suspension of 136/BC on 1 December 2026</td></tr>
+    </table>
+  </main></body></html>`
+  const doc = extract(html, 'https://example.org/register')
+  const tables = doc.slices.filter((s) => s.kind === 'table')
+  assert.equal(tables.length, 1)
+  assert.match(tables[0].content, /122\/BC/)
+  assert.match(tables[0].content, /152\/BC/)
+  const view = preview(doc, 'Brindle County register of ordinances deposits')
+  assert.equal(view.outline[0].kind, 'table')
+})
+
+test('B9-1 enriches same-run benchmark subdomains, strips raw URLs from why, and prioritizes mobile kitchens', async () => {
+  const prev = process.env.SEARCH_ENRICH
+  process.env.SEARCH_ENRICH = '1'
+  try {
+    const token = 'p' + 'a'.repeat(20) + '.sites.hack.produck.dev'
+    const pages = {
+      [`https://iir-${token}/7886772`]:
+        '<main><h1>Passage 7886772</h1><p>Rinky Dink Soundsystem at the Glastonbury Festival 2008. Rinky Dink is a mobile musical sound system.</p></main>',
+      [`https://iir-${token}/7158428_4`]:
+        '<main><h1>Passage 7158428_4</h1><p>Mobile kitchens are customizable culinary hubs designed for events such as open-air festivals where they serve extensive crowds.</p></main>',
+      [`https://iir-${token}/7158428_5`]:
+        '<main><h1>Passage 7158428_5</h1><p>Tailor-made for adventurous spirits, our customizable compact kitchen units turn your RV into a wilderness retreat.</p></main>',
+      [`https://iir-${token}/7158428_7`]:
+        '<main><h1>Passage 7158428_7</h1><p>Mobile kitchens have increasingly become integral components of community development initiatives and community cooking programs.</p></main>',
+      ['https://other-token-' + 'b'.repeat(20) + '.sites.hack.produck.dev/skip']:
+        '<main><p>Should never be fetched.</p></main>',
+    }
+    const fetched = []
+    const run = createEngine({
+      transport: async (u) => {
+        fetched.push(u)
+        if (new URL(u).hostname.startsWith('search-')) {
+          return {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+            text: Object.keys(pages)
+              .map(
+                (href) =>
+                  `<article><a href="${href}">Passage ${href.split('/').pop()}</a><time datetime="2024-02-22">22 February 2024</time><span class="u">${href}</span><p>Preview</p></article>`,
+              )
+              .join(''),
+          }
+        }
+        if (u.includes('other-token'))
+          throw Error('Cross-token fetch should not occur')
+        return {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+          text: pages[u],
+        }
+      },
+    })
+    const fest = await run('/find', {
+      contract,
+      query: 'what is a mobile kitchen',
+      role: 'planner of a large open-air festival',
+      source: { search_url: `https://search-${token}/` },
+    })
+    assert.ok(fest.results[0].url.endsWith('/7158428_4'), fest.results[0].url)
+    assert.match(fest.results[0].why, /Matches role/)
+    assert.doesNotMatch(fest.results[0].why, /https?:\/\//)
+    assert.ok(!fetched.some((u) => u.includes('other-token')))
+
+    const comm = await run('/find', {
+      contract,
+      query: 'what is a mobile kitchen',
+      role: 'local official setting up a community cooking course',
+      source: { search_url: `https://search-${token}/` },
+    })
+    assert.ok(comm.results[0].url.endsWith('/7158428_7'), comm.results[0].url)
+  } finally {
+    if (prev === undefined) delete process.env.SEARCH_ENRICH
+    else process.env.SEARCH_ENRICH = prev
+  }
+})
+
+test('trust score does not penalize launch-review or production-review wording', () => {
+  const ranked = rank(
+    [
+      {
+        url: 'https://example.org/pricing',
+        title: 'Service Pricing',
+        content: 'Finance launch-review monthly request free allowance',
+      },
+      {
+        url: 'https://example.org/run-pricing',
+        title: 'Cloud Pricing',
+        content: 'Finance production-review monthly request free allowance',
+      },
+      {
+        url: 'https://example.org/reviews',
+        title: 'Customer Reviews',
+        content: 'Customer reviews average 4.5 stars',
+      },
+    ],
+    { query: 'service pricing', role: 'finance', freshness: null },
+  )
+  const byUrl = Object.fromEntries(ranked.map((r) => [r.url, r.trust]))
+  assert.ok(byUrl['https://example.org/pricing'] >= 0.55)
+  assert.ok(byUrl['https://example.org/run-pricing'] >= 0.55)
+  assert.ok(byUrl['https://example.org/reviews'] < 0.45)
 })

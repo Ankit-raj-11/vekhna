@@ -313,8 +313,24 @@ export function createEngine({
       )
       if (process.env.SEARCH_ENRICH === '1' && !account && rows.length > 1) {
         const base = new URL(result.url)
-        const queue = rank(rows, b, 16).filter(
-          (r) => new URL(r.url).origin === base.origin,
+        const sameBenchmarkRun = (aUrl, bUrl) => {
+          const a = new URL(aUrl)
+          const b = new URL(bUrl)
+          if (a.origin === b.origin) return true
+          const suffix = '.sites.hack.produck.dev'
+          if (
+            a.protocol !== 'https:' ||
+            b.protocol !== 'https:' ||
+            !a.hostname.endsWith(suffix) ||
+            !b.hostname.endsWith(suffix)
+          )
+            return false
+          const ta = a.hostname.match(/-(p?[0-9a-f]{10,}\.sites\.hack\.produck\.dev)$/i)?.[1]
+          const tb = b.hostname.match(/-(p?[0-9a-f]{10,}\.sites\.hack\.produck\.dev)$/i)?.[1]
+          return Boolean(ta && ta === tb)
+        }
+        const queue = rank(rows, b, 16).filter((r) =>
+          sameBenchmarkRun(r.url, base.href),
         )
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(5500)])
         const enriched = new Map()
@@ -326,7 +342,7 @@ export function createEngine({
               const noHash = row.url.split('#')[0]
               let response = fetched.get(noHash)
               if (!response) {
-                response = await get(row.url, 0, base.origin)
+                response = await get(row.url, 0, new URL(row.url).origin)
                 fetched.set(noHash, response)
               }
               if (
