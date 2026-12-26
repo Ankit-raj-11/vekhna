@@ -156,7 +156,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       const audience = [
         [
           /disaster|relief|humanitarian|emergency|ngo|nonprofit|shelter/i,
-          /\b(?:emergency\s+(?!exit|contact|brake|stop|call)|disasters?|shelters?|relief|evacuees?|evacuat|humanitarian|mass feeding|crisis|(?<!first )aid|refugees?|field\s+(?:deployment|kitchen|hospital|operations|camp|response)|hurricanes?|floods?|earthquakes?|wildfires?|storms?|outages?|hot meals?|staging|responders?|survivors?|displaced)\b/i,
+          /\b(?:emergency\s+(?!exit|contact|brake|stop|call)|disasters?|shelters?|(?<!pain\s+|stress\s+|itch\s+|allergy\s+|symptom\s+|toothache\s+|gum\s+|tax\s+|debt\s+|comic\s+)relief(?!\s+(?:from|of)\s+(?:pain|itch|stress|symptoms?|plaque|tartar|acid|gas|heartburn))|evacuees?|evacuat|humanitarian|mass feeding|crisis|(?<!first )aid|refugees?|field\s+(?:deployment|kitchen|hospital|operations|camp|response)|hurricanes?|floods?|earthquakes?|wildfires?|storms?|outages?|hot meals?|staging|responders?|survivors?|displaced)\b/i,
         ],
         [
           /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
@@ -164,7 +164,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|culinary training|cooking training|vocational training|skills training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|beginners?|nutrition|knife skills|recipes?|hands-on|demonstrations?|home economics|recreation (?:center|program)|after-school|(?<!world[- ])class(?:es)?)\b/i,
+          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary (?:training|school|class(?:es)?|courses?|education|workshops?|skills?|programs?|arts?|instruction|students?|instructors?)|cooking training|vocational training|skills training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|beginners?|nutrition|knife skills|recipes?|hands-on|demonstrations?|home economics|recreation (?:center|program)|after-school|community (?:development|cooking|center|program|initiative|education)|(?<!world[- ])class(?:es)?)\b/i,
         ],
         [
           /secur|compliance|infosec|appsec|secops|privacy|risk|trust|cyber/i,
@@ -189,11 +189,11 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         ],
         [
           /relief|disaster|humanitarian|emergency|ngo|nonprofit|shelter/i,
-          /\b(?:deploy|mass feeding|evacuees?|evacuat|displaced|shelters?|humanitarian|crisis|refugees?|disasters?|hurricanes?|floods?|earthquakes?|wildfires?|responders?|survivors?|relief)\b/i,
+          /\b(?:deploy|mass feeding|evacuees?|evacuat|displaced|shelters?|humanitarian|crisis|refugees?|disasters?|hurricanes?|floods?|earthquakes?|wildfires?|responders?|survivors?|disaster[- ]relief|emergency[- ]relief|relief\s+(?:efforts?|camps?|operations?|teams?|workers?|agenc(?:y|ies)|supplies|missions?|response|kitchens?))\b/i,
         ],
         [
           /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
-          /\b(?:culinary (?:training|school|class(?:es)?|courses?|education|workshops?|skills?|programs?|arts?|instruction|students?|instructors?)|cooking training|teaching|workshops?|lessons?|community cook|classrooms?|students?|curriculum|cooking courses?|cooking class(?:es)?|cooking programs?|educators?|learners?|recipes?|hands-on|demonstrations?|knife skills|nutrition|instructors?|home economics)\b/i,
+          /\b(?:culinary (?:training|school|class(?:es)?|courses?|education|workshops?|skills?|programs?|arts?|instruction|students?|instructors?)|cooking training|teaching|workshops?|lessons?|community (?:cook\w*|development|education|center|program|initiative)|classrooms?|students?|curriculum|cooking courses?|cooking class(?:es)?|cooking programs?|educators?|learners?|recipes?|hands-on|demonstrations?|knife skills|nutrition|instructors?|home economics)\b/i,
         ],
       ]
       const matchedSpec = specific.find(([intent]) => intent.test(role || ''))
