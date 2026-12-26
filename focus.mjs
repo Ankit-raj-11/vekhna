@@ -161,8 +161,11 @@ function opinion(doc, query) {
   if (candidates[0]?.score >= 4) {
     const keepTwo =
       candidates[1] &&
-      candidates[0].content.length < 160 &&
-      candidates[1].score >= candidates[0].score * 0.9
+      candidates[0].content.length < 220 &&
+      candidates[1].score >= candidates[0].score * 0.85 &&
+      !/\b(?:we (?:hold|conclude|decide)|inherently|no official)\b/i.test(
+        candidates[0].content,
+      )
     return {
       title: 'Opinion excerpt',
       kind: 'section',
@@ -177,8 +180,33 @@ function opinion(doc, query) {
   }
 }
 
+function nobelFacts(doc) {
+  if (!doc.reference || !/\bfacts\b/i.test(doc.catalog || '')) return
+  const lines = doc.slices
+    .filter((s) => s.title !== 'Untrusted text')
+    .flatMap((s) => bare(s.content).split('\n'))
+    .map((l) => l.trim())
+  const picked = lines.filter((l) =>
+    /^(?:Born:|Died:|Founded:|Prize motivation:|Prize share:|Affiliation at the time of the award:)/i.test(
+      l,
+    ),
+  )
+  if (!picked.length) return
+  const header = lines.find((l) => /Nobel .*Prize.*\b(?:19|20)\d\d\b/i.test(l))
+  return {
+    kind: 'section',
+    title: doc.subject || 'Nobel facts',
+    content: [...new Set([header, ...picked].filter(Boolean))].join('\n'),
+  }
+}
+
 function tableRows(doc, query) {
   const keys = terms(query)
+  const codes = new Set(query.match(/\b[1-5]\d\d\b/g) || [])
+  const charsets = (
+    query.match(/\b(?:UTF|ISO|US-ASCII|Windows|EBCDIC|IBM)[-_A-Za-z0-9]*\b/gi) ||
+    []
+  ).map((c) => c.toLowerCase())
   const groups = new Map()
   for (const slice of doc.slices) {
     if (slice.kind !== 'table' || slice.title === 'Untrusted text') continue
@@ -186,7 +214,11 @@ function tableRows(doc, query) {
       .replace(/of(?=\d{4})/gi, 'of ')
       .replace(/\|\s*\|/g, '|')
       .split('\n')
-    if (!/\b(?:population|bronze|GF|GA)\b/i.test(header)) continue
+    if (
+      !/\b(?:population|bronze|GF|GA|MIBenum)\b/i.test(header) &&
+      !/^Value\s*\|\s*Description/i.test(header)
+    )
+      continue
     const key = slice.title + '\n' + header
     const group = groups.get(key) || {
       title: slice.title,
@@ -196,16 +228,18 @@ function tableRows(doc, query) {
     }
     groups.set(key, group)
     for (const row of rows) {
-      const labels = row.split('|').map((x) => x.trim().replace(/[‡*†]/g, ''))
-      if (
-        !/\d/.test(row) ||
-        !labels.some(
-          (label) =>
-            /[a-z]{3}/i.test(label) &&
-            terms(label).size &&
-            hits(keys, label) === terms(label).size,
-        )
+      const cells = row.split('|').map((x) => x.trim().replace(/[‡*†]/g, ''))
+      const isCodeMatch = codes.size && codes.has(cells[0])
+      const isCharsetMatch =
+        charsets.length &&
+        cells.slice(0, 2).some((c) => charsets.includes(c.toLowerCase()))
+      const isLabelMatch = cells.some(
+        (label) =>
+          /[a-z]{3}/i.test(label) &&
+          terms(label).size &&
+          hits(keys, label) === terms(label).size,
       )
+      if (!/\d/.test(row) || !(isCodeMatch || isCharsetMatch || isLabelMatch))
         continue
       if (
         /^rank/i.test(header) &&
@@ -217,7 +251,7 @@ function tableRows(doc, query) {
       group.score =
         hits(keys, header) +
         hits(keys, slice.title) +
-        group.rows.size +
+        group.rows.size * (isCodeMatch || isCharsetMatch ? 3 : 1) +
         (/final result/i.test(header) &&
         !/group stage|qualification/i.test(query)
           ? 4
@@ -225,7 +259,7 @@ function tableRows(doc, query) {
     }
   }
   const best = [...groups.values()].sort((a, b) => b.score - a.score)[0]
-  if (best?.score && best.rows.size <= 8)
+  if (best?.score && best.rows.size <= 10)
     return {
       kind: 'table',
       title: best.title,
@@ -300,9 +334,7 @@ function excerpts(doc, query) {
     const header = lines
       .find((s) => /Requests.*Duration.*CPU/i.test(s))
       ?.replace(/Requests\d+(?:,\s*\d+)*/g, 'Requests')
-    const row = lines
-      .find((s) => /additional million/i.test(s))
-      ?.replace(/\s*Max of 15 minutes.*$/i, '')
+    const row = lines.find((s) => /additional million/i.test(s))
     if (price && header && row)
       content = [
         price.split(/(?<=\.)\s/).find((s) => /minimum charge/i.test(s)),
@@ -360,13 +392,17 @@ function focusPage(page, query) {
     const qNorm = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
     const qSpecific = [...keys].filter((k) => !finStop.test(k) && !/^\d+$/.test(k))
     const rowPhrases = [
+      'cash and cash equivalents',
+      'short term investments',
       'total current assets',
       'total assets',
       'merchandise inventories',
       'property plant and equipment',
+      'deferred income taxes',
       'deferred taxes',
       'goodwill',
       'inventories',
+      'inventory',
     ].filter((p) => qNorm.includes(p))
     const allScored = lines
       .slice(firstRow)
@@ -502,6 +538,7 @@ export function focus(doc, query, view) {
   const item =
     release(doc) ??
     history(doc, query) ??
+    nobelFacts(doc) ??
     opinion(doc, query) ??
     tableRows(doc, query) ??
     (/^Page \d+$/.test(first.title)
@@ -535,7 +572,7 @@ function prepend(doc, view, item) {
   if (doc.views.size >= 64) doc.views.delete(doc.views.keys().next().value)
   doc.views.set(slice_id, { ...header, content })
   view.outline.unshift(header)
-  const cap = doc.indexed ? 3 : 12
+  const cap = doc.indexed ? 4 : 18
   if (view.outline.length > cap) view.outline.length = cap
   return view
 }

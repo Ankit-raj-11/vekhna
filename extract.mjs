@@ -244,7 +244,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       ]
         .filter(Boolean)
         .join('. ')
-        .slice(0, 160)
+        .slice(0, 220)
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
@@ -752,7 +752,7 @@ export function preview(doc, query) {
     .map((entry) => ({ s: entry.s, score: score(entry) }))
     .sort((a, b) => b.score - a.score)
     .map((row) => row.s)
-    .slice(0, q.size ? (doc.indexed ? 3 : 12) : 200)
+    .slice(0, q.size ? (doc.indexed ? 4 : 18) : 200)
     .map(({ content, ...s }) => ({
       ...s,
       title: hostile.test(s.title)

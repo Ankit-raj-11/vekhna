@@ -4,6 +4,7 @@ import { request, render } from './network.mjs'
 import { publicSearch } from './public-search.mjs'
 import { rank, candidates, extract, preview } from './extract.mjs'
 import { focus } from './focus.mjs'
+import { asOf } from './temporal.mjs'
 
 const error = (code, message) => ({ error: { code, message } })
 const digest = (text) => createHash('sha256').update(text).digest('hex')
@@ -137,6 +138,11 @@ export function createEngine({
         )
         if (releases.length && /release|series|stable|lts/i.test(b.query)) {
           local = releases
+          const target = !/\b\d+\.\d+/.test(b.query) ? asOf(b.query) : null
+          if (target) {
+            const eligible = local.filter((r) => r.date && r.date <= target)
+            if (eligible.length) local = eligible
+          }
           if (
             previous ||
             /newest|latest|most recent|lts series/i.test(b.query)

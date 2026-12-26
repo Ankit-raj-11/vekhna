@@ -57,7 +57,10 @@ async function build(row) {
     }
   }
   if (!data) {
-    const res = await fetch(row.url, { signal: AbortSignal.timeout(180000) })
+    const res = await fetch(row.url, {
+      headers: { 'accept-language': 'en-US,en;q=0.9' },
+      signal: AbortSignal.timeout(180000),
+    })
     if (!res.ok) throw Error(row.title + ' HTTP ' + res.status)
     data = new Uint8Array(await res.arrayBuffer())
     await writeFile(cache, data)
