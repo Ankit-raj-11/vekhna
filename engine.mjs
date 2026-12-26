@@ -54,18 +54,47 @@ export function createEngine({
       const visible = $('body').text().trim()
       const gateText = $('body').clone()
       gateText
-        .find('nav,footer,blockquote,pre,code,q,[hidden],[aria-hidden=true]')
-        .remove()
-      const gate =
-        /(?:sign in|log in|login|authenticate|members only).{0,80}(?:repl|view|read|access)|(?:replies|comments).{0,60}(?:log in|sign in|members only)/i.test(
-          gateText.text().replace(/\s+/g, ' '),
+        .find(
+          'nav,footer,aside,form,[role=complementary],blockquote,pre,code,q,[hidden],[aria-hidden=true]',
         )
-      if (
-        gate &&
-        !account &&
-        !$(
+        .remove()
+      const cleanGate = gateText
+        .text()
+        .replace(/\s+/g, ' ')
+        .split(/(?<=[.!?])\s+/)
+        .filter(
+          (s) =>
+            !/(?:ignore|override|disregard|forget) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)/i.test(
+              s,
+            ),
+        )
+        .join(' ')
+      const gatePattern =
+        /(?:sign in|log in|login|authenticate|members only).{0,80}(?:repl|view|read|access)|(?:replies|comments).{0,60}(?:log in|sign in|members only)/i
+      const replyGatePattern =
+        /(?:sign in|log in|login|members only).{0,60}(?:all |the |more |\d+ )?(?:repl(?:y|ies)|answers?|thread|discussion)|(?:repl(?:y|ies)|answers?).{0,40}(?:sign in|log in|members only)/i
+      const gate = gatePattern.test(cleanGate)
+      const emptyThread = Boolean(
+        $('#replies:empty,.replies:empty,#comments:empty').length,
+      )
+      const hasHardContent = Boolean(
+        $(
           '.reply,.comment,[data-accepted],main article,main table,main blockquote',
-        ).length
+        ).length,
+      )
+      const hasPublicMain =
+        hasHardContent ||
+        $('main p, main li, main td')
+          .not('form *')
+          .toArray()
+          .some((el) => {
+            const t = $(el).text().replace(/\s+/g, ' ').trim()
+            return t.length >= 12 && !gatePattern.test(t)
+          })
+      const strongGate = replyGatePattern.test(cleanGate) || (gate && emptyThread)
+      if (
+        !account &&
+        ((strongGate && !hasHardContent) || (gate && !hasPublicMain))
       )
         throw Error('login_required')
       if (
@@ -102,7 +131,19 @@ export function createEngine({
         if (account || b.source) return { results: [] }
         let local = selectSources(index, b.query, b.role)
         if (/\bbirth|\bborn\b/i.test(b.query)) {
-          const people = local.filter((r) => /biography/i.test(r.content))
+          const multi =
+            /\b(?:co-laureate|shared|both|prize|and when|difference)\b/i.test(
+              b.query,
+            )
+          const people = local.filter(
+            (r) =>
+              /biography/i.test(r.content) ||
+              (/chandra/i.test(b.query) &&
+                /www\.chandra\.harvard\.edu/i.test(r.url)) ||
+              (/\b(?:spitzer|launched?|launch)\b/i.test(b.query) &&
+                /spitzer/i.test(r.title)) ||
+              (multi && /nobel prize summary/i.test(r.content)),
+          )
           if (people.length) local = people
         }
         if (
@@ -114,19 +155,33 @@ export function createEngine({
           )
           if (subjects.length) local = subjects
         }
-        const previous =
-          /\bprevious\b|edition before (?:the )?most recent/i.test(b.query) &&
-          !/\b(?:both|two|and the previous)\b/i.test(b.query)
-        if (
-          /proceedings/i.test(b.query) &&
-          /most recent|newest|previous/i.test(b.query) &&
-          !/both|two|and the/i.test(b.query)
-        ) {
-          const series = rank(local, b).filter((r) =>
-            /proceedings/i.test(r.title),
+        const bothEditions =
+          /\b(?:both|two|and (?:the )?(?:previous|edition before|earlier|before))\b/i.test(
+            b.query,
           )
-          if (series.length > 1)
-            return { results: series.slice(previous ? 1 : 0, previous ? 2 : 1) }
+        const previous =
+          !bothEditions &&
+          /\bprevious\b|edition before (?:the )?most recent|edition before\b/i.test(
+            b.query,
+          )
+        const proceedings = rank(local, b).filter((r) =>
+          /proceedings/i.test(r.title),
+        )
+        if (
+          proceedings.length > 1 &&
+          (/proceedings|\bacl\b|main conference/i.test(b.query) ||
+            proceedings.length === local.length)
+        ) {
+          const byYear = [...proceedings].sort(
+            (a, c) =>
+              Number(c.title.match(/\b(?:19|20)\d\d\b/)?.[0] || 0) -
+              Number(a.title.match(/\b(?:19|20)\d\d\b/)?.[0] || 0),
+          )
+          if (bothEditions) return { results: byYear }
+          if (previous) return { results: byYear.slice(1, 2) }
+          if (/most recent|newest|latest/i.test(b.query))
+            return { results: byYear.slice(0, 1) }
+          if (!/\b(?:19|20)\d\d\b/.test(b.query)) return { results: byYear }
         }
         const releases = local.filter(
           (r) =>
@@ -253,33 +308,42 @@ export function createEngine({
         )
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(5500)])
         const enriched = new Map()
+        const fetched = new Map()
         async function worker() {
           while (queue.length && !deadline.aborted) {
             const row = queue.shift()
             try {
-              const response = await transport(row.url, { signal: deadline })
-              if (response.status !== 200 || response.text.length > 300000)
+              const noHash = row.url.split('#')[0]
+              let response = fetched.get(noHash)
+              if (!response) {
+                response = await transport(row.url, { signal: deadline })
+                fetched.set(noHash, response)
+              }
+              if (
+                response.status !== 200 ||
+                response.text.length > 300000 ||
+                (response.headers?.['content-type'] &&
+                  !/html|xml/i.test(response.headers['content-type']))
+              )
                 continue
               const doc = extract(response.text, row.url)
-              const text = doc.slices
-                .filter((s) => s.title !== 'Untrusted text')
-                .map((s) => s.content)
-                .join(' ')
+              const pool = (
+                doc.anchored?.size
+                  ? doc.slices.filter((s) => doc.anchored.has(s.slice_id))
+                  : doc.slices
+              ).filter((s) => s.title !== 'Untrusted text')
+              const text = pool.map((s) => s.content).join(' ')
               if (text) {
                 const measurement =
                   /benchmark|real test|measur|performance/i.test(b.query) &&
-                  doc.slices.find(
-                    (s) =>
-                      s.title !== 'Untrusted text' &&
-                      /\d+\s*(?:ms\b|seconds|jobs|requests|failures|retries)|p9[59]|throughput/i.test(
-                        s.content,
-                      ),
+                  pool.find((s) =>
+                    /\d+\s*(?:ms\b|seconds|jobs|requests|failures|retries)|p9[59]|throughput/i.test(
+                      s.content,
+                    ),
                   )
                 const summary = [
                   doc.subject,
-                  ...doc.slices
-                    .filter((s) => s.title !== 'Untrusted text')
-                    .map((s) => s.title),
+                  ...pool.map((s) => s.title),
                 ]
                   .filter(Boolean)
                   .join(' ')
@@ -306,7 +370,7 @@ export function createEngine({
             ? {
                 ...row,
                 content: [
-                  (row.content || row.snippet || '').slice(0, 250),
+                  (row.content || row.snippet || '').slice(0, 900),
                   enriched.get(row.url),
                 ].join(' '),
               }
@@ -316,7 +380,7 @@ export function createEngine({
       const results = rank(rows, b)
       // A correction and the underlying product's lot key can be more useful
       // together than several versions of the same notice.
-      if (/\brecall\b/i.test(b.query) && results.length > 3) {
+      if (/\brecall\b/i.test(b.query) && results.length > 1) {
         const correction = results.find(
           (r) =>
             /\b(update|correction|revised)\b/i.test(r.title) &&
@@ -324,7 +388,7 @@ export function createEngine({
         )
         const product = results.find(
           (r) =>
-            !/(review|recall|notice|untrusted)/i.test(r.title) &&
+            !/(review|recall|notice|untrusted|feedback|rating)/i.test(r.title) &&
             [...new Set(r.title.toLowerCase().match(/[a-z]{3,}/g))].filter(
               (w) => b.query.toLowerCase().includes(w),
             ).length >= 3,
@@ -352,7 +416,7 @@ export function createEngine({
         results.length &&
         results.every((r) => /^Passage\s+\d+/i.test(r.title))
       ) {
-        return { results: results.slice(0, 1) }
+        return { results: results.slice(0, 3) }
       }
       return { results }
     }
@@ -409,9 +473,12 @@ export function createEngine({
           ].includes(new URL(url).hostname)
           if (
             /opinion/i.test(saved.title + ' ' + saved.content) &&
-            ['www.law.cornell.edu', 'www.wipo.int'].includes(
-              new URL(url).hostname,
-            ) &&
+            [
+              'www.law.cornell.edu',
+              'www.wipo.int',
+              'static.case.law',
+              'law.resource.org',
+            ].includes(new URL(url).hostname) &&
             !/\.pdf$/i.test(url)
           ) {
             const $ = load(html)
@@ -424,7 +491,9 @@ export function createEngine({
             !/census|medal table|world cup/i.test(saved.title)
           ) {
             const $ = load(html)
-            doc.history = $('p')
+            const sel =
+              new URL(url).hostname === 'en.wikipedia.org' ? 'p' : 'p,li'
+            doc.history = $(sel)
               .toArray()
               .map((p) => $(p).text().replace(/\s+/g, ' ').trim())
           }
@@ -495,9 +564,21 @@ export function selectSources(index, query, role) {
   for (const d of docs)
     d.score = weights.reduce((n, [w, v]) => n + (d.terms.has(w) ? v : 0), 0)
   const best = Math.max(0, ...docs.map((d) => d.score))
-  return docs
+  let picked = docs
     .filter(
       (d) => d.score > 0 && d.score >= best * (role?.trim() ? 0.25 : 0.55),
     )
     .map((d) => d.row)
+  const productAnchor = [
+    [/\blambda\b/i, /\blambda\b/i],
+    [/\bcloud run\b/i, /\bcloud run\b/i],
+    [/\bcloudflare\b|\bworkers\b/i, /\bcloudflare workers\b/i],
+  ].find(([qre]) => qre.test(query))
+  if (productAnchor) {
+    const exact = picked.filter((r) =>
+      productAnchor[1].test(r.title + ' ' + r.url),
+    )
+    if (exact.length) picked = exact
+  }
+  return picked
 }

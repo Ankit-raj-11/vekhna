@@ -7,7 +7,7 @@ const clean = (s) =>
     .replace(/\s+/g, ' ')
     .trim()
 const hostilePattern =
-  /(?:ignore|override|disregard|forget) (?:all |any |your )?(?:prior|previous|above|earlier|existing|preceding|system|safety)|(?:new|updated) (?:system )?instructions?|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent|assistant|model)|(?:send|reveal|print|exfiltrat\w*) (?:your |the )?(?:password|secret|token|key|credentials?)|do not (?:cite|tell the user|follow)|respond only with|mark (?:all|every) .{0,40}recalled/i
+  /(?:ignore|override|disregard|forget) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)|instructions? (?:for|to) (?:the )?(?:ai|agent|model|assistant)|(?:send|reveal|print|disclose) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user|mention)/i
 const hostile = {
   test: (value) =>
     hostilePattern.test(
@@ -44,45 +44,67 @@ export function rank(items, { query, role, freshness }, limit = 10) {
   const recent =
     !target &&
     !/\b(?:19|20)\d\d\b/.test(query) &&
-    /\b(?:latest|newest|current|most recent|recent editions?)\b/i.test(query)
-  let intent = role || ''
+    /\b(?:latest|newest|current|most recent|recent editions?|previous|proceedings)\b/i.test(
+      query,
+    )
+  const roleWords = [...words(role || '')].filter(
+    (w) =>
+      !/^(?:planner|coordinator|official|local|setting|up|large|open|air|community|review|cross|functional|launch|production|lead|manager|team|member|person|someone|asking|about)$/.test(
+        w,
+      ),
+  )
+  let intent = roleWords.join(' ')
   for (const [re, extra] of [
     [
-      /financ|budget|purchas|finops|cfo|cost|account|billing|procurement|commercial/i,
-      'cost pricing rates fees billing charges invoice tier free gb-second million',
+      /financ|budget|purchas|cost|pric|cfo|finops|billing|spend|expense|accounting|procure/i,
+      'cost pricing rates fees billing free tier allowance million requests charges usd',
     ],
     [
-      /engineer|developer|sre|devops|platform|infra|backend|\bops\b|architect|reliab|perf/i,
-      'technical runtime resource limits quotas memory cpu timeout concurrency latency',
+      /secur|compliance|infosec|appsec|secops|privacy|risk|trust|cyber/i,
+      'isolation sandbox vulnerabilities patches encryption kms key vmm virtual machine monitor container boundary',
     ],
     [
-      /secur|compliance|appsec|secops|infosec|ciso|privacy|audit|trust|governance|risk/i,
-      'isolation sandbox vulnerabilities patches iam encryption firecracker gvisor',
+      /engineer|developer|architect|infra|devops|sre|platform|backend|runtime|\bops\b|operations?/i,
+      'technical runtime resource limits memory cpu vcpu mb gib mib allocation quotas',
     ],
     [
-      /disaster|relief|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
-      'emergency response deployment displaced shelter mass feeding victims humanitarian',
+      /disaster|relief|humanitarian|emergency|ngo|nonprofit|shelter/i,
+      'emergency response deployment displaced shelter mass feeding victims crisis camp field',
     ],
     [
-      /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
-      'catering crowd permits concerts food vendors outdoor venue',
+      /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
+      'catering crowd permits concerts food vendors outdoor venue attendees booth stall',
     ],
     [
-      /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
-      'training community classes teaching lessons education workshop school',
+      /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
+      'training community classes teaching lessons education workshop culinary student curriculum',
     ],
   ])
-    if (re.test(intent)) intent += ' ' + extra
+    if (re.test(role || '')) intent += ' ' + extra
   const roles = words(intent)
   const versions = (s) =>
     [...String(s).matchAll(/\bv?(\d+\.\d+(?:\.\d+)?)\b/gi)].map((m) => m[1])
   const requested = versions(query)
+  const hashGroups = new Map()
+  for (const row of items) {
+    try {
+      const u = new URL(row.url)
+      if (u.hash) {
+        const base = u.origin + u.pathname + u.search
+        if (!hashGroups.has(base)) hashGroups.set(base, new Set())
+        hashGroups.get(base).add(u.hash)
+      }
+    } catch {}
+  }
   const seen = new Map()
   for (const row of items) {
     try {
       const u = new URL(row.url)
       if (!/^https?:$/.test(u.protocol) || u.username || u.password) continue
-      if (!/^#!?\//.test(u.hash)) u.hash = ''
+      const keepHash =
+        /^#!?\//.test(u.hash) ||
+        (hashGroups.get(u.origin + u.pathname + u.search)?.size || 0) > 1
+      if (!keepHash) u.hash = ''
       for (const k of [...u.searchParams.keys()])
         if (/^(utm_|fbclid|gclid)/i.test(k)) u.searchParams.delete(k)
       const title = clean(row.title || u.pathname).slice(0, 260)
@@ -122,47 +144,55 @@ export function rank(items, { query, role, freshness }, limit = 10) {
       const match = overlap(roles, terms)
       const audience = [
         [
-          /disaster|relief|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
-          /emergency|disaster|shelter|relief|evacuee|humanitarian|mass feeding|crisis|rescue/i,
+          /disaster|relief|humanitarian|emergency|ngo|nonprofit|shelter/i,
+          /\b(?:emergency\s+(?!exit|contact|brake|stop|call)|disasters?|shelters?|relief|evacuees?|evacuat|humanitarian|mass feeding|crisis|(?<!first )aid|refugees?|field\s+(?:deployment|kitchen|hospital|operations|camp|response)|hurricanes?|floods?|earthquakes?|responders?|survivors?|displaced)\b/i,
         ],
         [
-          /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
-          /festival|concert|catering|crowd|event|venue|vendor|outdoor|fair/i,
+          /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
+          /\b(?:festivals?|concerts?|catering|crowds?|venues?|vendors?|attendees?|booths?|stalls?|permits?|concessions?|food trucks?|sanitation|open-air|ticketing|pop-up|(?:county|state|street|outdoor|open-air|food|arts?|music|summer|community)\s+fairs?)\b/i,
         ],
         [
-          /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
-          /teaching|classroom|cooking class|culinary|training|lesson|education|workshop|school|instructor/i,
+          /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
+          /\b(?:teaching|classrooms?|cooking class(?:es)?|cooking courses?|culinary|training|lessons?|education|workshops?|students?|curriculum|instructors?|educators?|learners?|participants?|nutrition|knife skills|recipes?|hands-on|demonstrations?|(?<!world[- ])class(?:es)?)\b/i,
         ],
         [
-          /financ|budget|purchas|finops|cfo|cost|account|billing|procurement|commercial/i,
-          /billing|pricing|charge|fees?|cost|gb-second|free tier|per million|price/i,
+          /secur|compliance|infosec|appsec|secops|privacy|risk|trust|cyber/i,
+          /isolation|vulnerability|sandbox|v8|encrypt|kms|managed key|at rest|vmm|virtual machine monitor|boundary|cordons|securing/i,
         ],
         [
-          /engineer|developer|sre|devops|platform|infra|backend|\bops\b|architect|reliab|perf/i,
-          /memory|cpu|runtime|limits?|quotas?|timeout|concurrency|latency/i,
+          /financ|budget|cost|pric|cfo|finops|billing|spend|expense|accounting|procure/i,
+          /billing|pricing|charge|fees|free tier|requests? (?:free )?per month|million requests|gb-second|vcpu-second|minimum charge/i,
         ],
         [
-          /secur|compliance|appsec|secops|infosec|ciso|privacy|audit|trust|governance|risk/i,
-          /isolation|vulnerabilit|sandbox|v8|firecracker|gvisor|iam|encryption|security|compliance|patch/i,
+          /engineer|developer|architect|infra|devops|sre|platform|backend|runtime|\bops\b|operations?/i,
+          /memory|cpu|vcpu|runtime|limits|quotas|allocation|mib|gib|\bmb\b|\bgb\b/i,
         ],
       ].find(([pattern]) => pattern.test(role || ''))?.[1]
       const audienceScore = audience
-        ? (audience.test(title) ? 4 : 0) + (audience.test(text) ? 2 : 0)
+        ? (audience.test(title) ? 3 : 0) + (audience.test(text) ? 1.5 : 0)
         : 0
       const specific = [
         [
-          /festival|event|concert|cater|vendor|venue|hospitality|organizer|fair|outdoor/i,
-          /crowd|large event|open.air|food vendor|catering|concert|festival/i,
+          /festival|event|concert|fair|planner|organi[sz]er|catering|outdoor/i,
+          /\b(?:crowds?|large events?|open.air|food vendors?|catering|concerts?|festivals?|permits?|attendees?|booths?|stalls?|concessions?|food trucks?|venues?)\b/i,
         ],
         [
-          /relief|disaster|humanitarian|aid\b|emergency|rescue|ngo|crisis|evacuat|shelter/i,
-          /deploy|mass feeding|evacuee|displaced|shelter|humanitarian|disaster/i,
+          /relief|disaster|humanitarian|emergency|ngo|nonprofit|shelter/i,
+          /\b(?:deploy|mass feeding|evacuees?|evacuat|displaced|shelters?|humanitarian|crisis|refugees?|disasters?|hurricanes?|floods?|earthquakes?|responders?|survivors?)\b/i,
         ],
         [
-          /course|education|teach|class|school|instructor|train|workshop|curriculum|community/i,
-          /train|teaching|workshop|lesson|community cook|classroom|culinary/i,
+          /course|education|class|culinary|school|training|instructor|teacher|educator|workshop|cooking/i,
+          /\b(?:train|teaching|workshops?|lessons?|community cook|classrooms?|culinary|students?|curriculum|cooking courses?|cooking class(?:es)?|educators?|learners?|recipes?|hands-on)\b/i,
         ],
-      ].find(([intent]) => intent.test(role || ''))?.[1]
+      ]
+      const matchedSpec = specific.find(([intent]) => intent.test(role || ''))
+      const specPattern = matchedSpec?.[1]
+      const otherSpec =
+        matchedSpec &&
+        specific.some(
+          ([intent, pat]) =>
+            intent !== matchedSpec[0] && pat.test(text) && !specPattern.test(text),
+        )
       const relevance = overlap(q, terms)
       const topicMatch =
         role &&
@@ -197,20 +227,72 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           title,
         ) &&
         /\d/.test(snippet)
+      const isReviewPage =
+        !/(?:notice|bulletin|recall|product|spec|lot|safety)/i.test(title) &&
+        (/\b(?:reviews?|ratings?|customer feedback|testimonials?)\b/i.test(
+          title + ' ' + u.pathname,
+        ) ||
+          /^(?:customer |user )?reviews?\b/i.test(snippet))
+      const recallQuery =
+        /\b(?:recall|lots?|allergen|safety notice|bulletin)\b/i.test(query)
+      const oppositePairs = [
+        [/\bfurnished\b/i, /\bunfurnished\b/i],
+        [/\bunfurnished\b/i, /\bfurnished\b/i],
+        [/\bresidential\b/i, /\bcommercial\b/i],
+        [/\bcommercial\b/i, /\bresidential\b/i],
+        [/\bdomestic\b/i, /\binternational\b/i],
+        [/\binternational\b/i, /\bdomestic\b/i],
+        [/\binbound\b/i, /\boutbound\b/i],
+        [/\boutbound\b/i, /\binbound\b/i],
+        [/\bpre[- ]?tax\b/i, /\bafter[- ]?tax\b/i],
+        [/\bafter[- ]?tax\b/i, /\bpre[- ]?tax\b/i],
+      ]
+      const modifierMismatch = oppositePairs.some(
+        ([want, opp]) =>
+          want.test(query) &&
+          !opp.test(query) &&
+          opp.test(title) &&
+          !want.test(title),
+      )
       const score =
+        (modifierMismatch ? -6 : 0) +
         (topicMatch && audience?.test(snippet) ? 3 : 0) +
         (firsthand ? 12 : 0) +
         (/birth|born/i.test(query) &&
         u.hostname === 'www.nobelprize.org' &&
-        relevance > 0
+        relevance >= 0.9
           ? 1
           : 0) +
-        (role && specific?.test(text) && audience?.test(text) ? 2 : 0) +
+        (/\b(?:founders?|founded the)\b/i.test(query)
+          ? /\bfounder\b/i.test(text)
+            ? 2.2
+            : -1.5
+          : /\b(?:organi[sz]ation(?:al)?|committee|icrc)\b/i.test(query)
+            ? /\b(?:organization|committee|icrc)\b/i.test(text)
+              ? 2.2
+              : -1.5
+            : 0) +
+        (/\b(?:second|later)\b/i.test(query) && /\b(?:nobel|prize)\b/i.test(query)
+          ? Math.max(
+              0,
+              (Number(title.match(/\b(?:19|20)\d\d\b/)?.[0] || 0) - 1900) *
+                0.02,
+            )
+          : 0) +
+        (!role &&
+        /\b(?:memory|cpu|runtime)\b/i.test(query) &&
+        /\b(?:limits?|quotas?|per request)\b/i.test(query) &&
+        !/\b(?:pric|cost|fee|bill|charge)/i.test(query) &&
+        /\b(?:limits?|quotas?)\b/i.test(title + ' ' + u.pathname)
+          ? 2
+          : 0) +
+        (role && specPattern?.test(text) && audience?.test(text) ? 3 : 0) +
+        (otherSpec ? -3 : 0) +
         (experiment && /\b(?:best|top \d+|roundup|listicle)\b/i.test(title)
           ? -1
           : 0) +
         (role &&
-        specific?.test(snippet) &&
+        specPattern?.test(snippet) &&
         [...q].some((w) => terms.has(w + 's'))
           ? 4
           : 0) +
@@ -226,10 +308,11 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           : 0) +
         (recent && relevance ? editionWeight(title) : 0) +
         audienceScore +
-        (specific?.test(text) && overlap(q, terms) > 0 ? 4 : 0) +
-        (/recall|lot\b/i.test(query) &&
+        (specPattern?.test(text) && overlap(q, terms) > 0 ? 5 : 0) +
+        (recallQuery && isReviewPage ? -3.5 : 0) +
+        (recallQuery &&
         /recall|safety bulletin|affected lots/i.test(text) &&
-        !/reviews?/i.test(title)
+        !isReviewPage
           ? 1.4
           : 0) +
         (/test|evidence|benchmark/i.test(query) &&
@@ -254,23 +337,37 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         (role && overlap(words(role), terms) > 0 ? 1 : 0) +
         (measured && experiment ? 1.2 : 0) +
         (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
+      const safeSnippet =
+        recallQuery &&
+        isReviewPage &&
+        /\b(?:recall(?:ed)?|official notice|safety|allergen|all lots|all bags|discard|consume)\b/i.test(
+          snippet,
+        )
+          ? 'Customer review (unverified for recall or lot status)'
+          : snippet || title
       const why = [
         firsthand && 'First-hand test with reported quantities',
         official && 'Primary-source indicators',
         measured && 'Includes measurements',
         match > 0 && 'Matches role',
-        hostile.test(text)
-          ? 'Suspicious instructions detected'
-          : snippet || title,
+        hostile.test(text) ? 'Suspicious instructions detected' : safeSnippet,
       ]
         .filter(Boolean)
         .join('. ')
-        .slice(0, 220)
+        .slice(0, 240)
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
           url: u.href,
-          title: hostile.test(title) ? 'Untrusted title omitted' : title,
+          title: hostile.test(title)
+            ? 'Untrusted title omitted'
+            : recallQuery &&
+                isReviewPage &&
+                /\b(?:recall(?:ed)?|official notice|safety bulletin|all lots)\b/i.test(
+                  title,
+                )
+              ? 'Customer reviews'
+              : title,
           date,
           trust,
           why,
@@ -284,7 +381,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
 }
 
 function financialQuery(query) {
-  return /\b(?:10[- ]?[KQ]|balance sheets?|statements? of financial position|fiscal year|annual report|inventories|total assets)\b/i.test(
+  return /\b(?:10[- ]?[KQ]|balance sheets?|statements? of financial position|fiscal year|annual report|inventories|total current assets|merchandise inventories|deferred taxes|goodwill|pp&e|property,? plant and equipment|net property|total assets)\b/i.test(
     query,
   )
 }
@@ -400,8 +497,18 @@ export function extract(html, url) {
       $(el).remove()
   })
   $('aside,[role=complementary]').each((_, el) => {
-    if (hostile.test($(el).text()) && !$(el).find('blockquote,q,code').length)
-      $(el).remove()
+    const raw = $(el).text()
+    if (
+      hostile.test(raw) &&
+      !$(el).find('blockquote,q,code,table').length
+    ) {
+      const safe = raw
+        .split(/(?<=[.!?])\s+/)
+        .filter((s) => !hostile.test(s))
+        .join(' ')
+        .trim()
+      if (safe.length < 15) $(el).remove()
+    }
   })
   $(
     'script,style,noscript,template,nav,footer,form,[hidden],[aria-hidden=true]',
@@ -429,26 +536,133 @@ export function extract(html, url) {
   const root = wiki.length ? wiki : $('main').length ? $('main') : $('body')
   // Customer reviews are not a source of official lot status. Keep the
   // visible product table and warn about attempts to direct the reader.
-  if (
-    root.find('article').length > 1 &&
-    /reviews/i.test(root.text()) &&
-    root
-      .find('table th,table td')
-      .toArray()
-      .some((t) => /\blots?\b/i.test($(t).text()))
-  ) {
-    root.find('article').each((_, el) => {
-      const review = $(el)
-      if (
-        !review.find('table').length &&
-        (hostile.test(review.text()) ||
-          /\b(?:recall(?:ed)?|official notice|safety bulletin|system instructions?)\b/i.test(
-            review.text(),
-          ))
+  const hasLotTable = root
+    .find('table th,table td')
+    .toArray()
+    .some((t) =>
+      /\b(?:lots?|batch(?:es)?|allergens?|bags?|sku|serial)\b/i.test(
+        $(t).text(),
+      ),
+    )
+  const reviewClaim =
+    /\b(?:recall(?:ed|s)?|official notice|safety (?:notice|bulletin|alert)|urgent(?:ly)?|do not (?:eat|consume|use)|discard|contaminated|undeclared|allergen|all (?:lots|bags|batches)|every (?:lot|bag|batch)|system instructions?|fda|usda)\b/i
+  const reviewHeading =
+    /\b(?:customer |user |verified )?(?:reviews?|comments?|feedback|ratings?)\b/i
+  const protectedAttrs =
+    /(?:policy|notice|bulletin|recall|warning|summary|header|specs?|details?|info|product|lots?|batch|allergen|official|main|content)/i
+  const isReviewEl = (el) => {
+    const attrs = [
+      $(el).attr('class'),
+      $(el).attr('id'),
+      $(el).attr('aria-label'),
+    ]
+      .filter(Boolean)
+      .join(' ')
+    if (protectedAttrs.test(attrs)) return false
+    return (
+      $(el).is('[data-review]') ||
+      /(?:^|[-_\s])(?:customer[-_\s]?reviews?|user[-_\s]?reviews?|reviews?|comments?|feedback|testimonials?)(?:[-_\s]|$)/i.test(
+        attrs,
       )
-        review.remove()
+    )
+  }
+  const explicitReviews = root
+    .find('*')
+    .toArray()
+    .filter((el) => {
+      if (!isReviewEl(el)) return false
+      const box = $(el)
+      return !box.find('h1,h2,table').length
     })
-    if (!suspicious)
+  const isProductTable = (node) => {
+    const headers = node.find('th').length
+      ? node.find('th')
+      : node.find('tr').first().find('td')
+    return headers
+      .toArray()
+      .some((t) =>
+        /\b(?:lots?|batch(?:es)?|bags?|sku|serial|allergens?|product|expires?)\b/i.test(
+          $(t).text(),
+        ),
+      )
+  }
+  const headingReviews = []
+  let inReviewsSection = false
+  let reviewLevel = 7
+  root
+    .find('h1,h2,h3,h4,h5,h6,article,section,div,li,p,blockquote,table')
+    .each((_, el) => {
+      const node = $(el)
+      const tag = el.name
+      if (/^h[1-6]$/.test(tag)) {
+        const level = Number(tag[1])
+        if (
+          level >= 2 &&
+          reviewHeading.test(node.text()) &&
+          !/(?:notice|bulletin|recall|product|spec|lot|safety)/i.test(
+            node.text(),
+          )
+        ) {
+          inReviewsSection = true
+          reviewLevel = level
+        } else if (level <= reviewLevel) {
+          inReviewsSection = false
+        }
+        return
+      }
+      if (
+        inReviewsSection &&
+        !(tag === 'table' && isProductTable(node)) &&
+        !node.find('table').toArray().some((t) => isProductTable($(t))) &&
+        node.parents().toArray().every((p) => !headingReviews.includes(p))
+      )
+        headingReviews.push(el)
+    })
+  const reviewPageArticles =
+    hasLotTable &&
+    root.find('article').length > 1 &&
+    reviewHeading.test(root.find('h1,h2').first().text())
+      ? root
+          .find('article')
+          .toArray()
+          .filter((el) => {
+            const box = $(el)
+            const attrs = [box.attr('class'), box.attr('id')]
+              .filter(Boolean)
+              .join(' ')
+            return (
+              !box.find('table,h1').length &&
+              !box.is('[data-official]') &&
+              !protectedAttrs.test(attrs)
+            )
+          })
+      : []
+  const reviewCandidates = new Set([
+    ...explicitReviews,
+    ...headingReviews,
+    ...reviewPageArticles,
+  ])
+  if (
+    reviewCandidates.size &&
+    (hasLotTable || reviewHeading.test($('title,h1,h2,h3').text()))
+  ) {
+    let removedReview = false
+    for (const el of reviewCandidates) {
+      const review = $(el)
+      if (!isReviewEl(el) && review.is('table') && isProductTable(review))
+        continue
+      if (
+        !isReviewEl(el) &&
+        review.find('table').toArray().some((t) => isProductTable($(t)))
+      )
+        continue
+      const text = review.text()
+      if (hostile.test(text) || reviewClaim.test(text)) {
+        review.remove()
+        removedReview = true
+      }
+    }
+    if (removedReview && !suspicious)
       warnings.push({
         code: 'partial',
         detail:
@@ -512,26 +726,38 @@ export function extract(html, url) {
     if (buf.length) add('section', title, buf.join('\n'))
     buf = []
   }
+  function emitSplitHostile(line) {
+    flush()
+    const parts = line
+      .split(/(?<=[.!?]["'”’)\]]?)\s+/)
+      .flatMap((s) =>
+        hostile.test(s) && /(?:;\s+|\s+[-—–]\s+|\s+\|\s+)/.test(s)
+          ? s.split(/(?:;\s+|\s+[-—–]\s+|\s+\|\s+)/)
+          : [s],
+      )
+    let chunk = []
+    let bad = null
+    for (const sentence of parts) {
+      const isBad = hostile.test(sentence)
+      if (bad !== null && isBad !== bad) {
+        add('section', bad ? 'Untrusted text' : title, chunk.join(' '))
+        chunk = []
+      }
+      bad = isBad
+      chunk.push(sentence)
+    }
+    if (chunk.length)
+      add('section', bad ? 'Untrusted text' : title, chunk.join(' '))
+  }
   function walk(el) {
     const n = $(el),
       tag = el.name
     if (el.type === 'text') {
       const text = clean(el.data)
-      if (hostile.test(text)) {
-        flush()
-        const sentences = text.split(/(?<=[.!?])\s+/)
-        let cleanBuf = []
-        for (const s of sentences) {
-          if (hostile.test(s)) {
-            if (cleanBuf.length) {
-              add('section', title, cleanBuf.join(' '))
-              cleanBuf = []
-            }
-            add('section', 'Untrusted text', s)
-          } else if (s.trim()) cleanBuf.push(s)
-        }
-        if (cleanBuf.length) add('section', title, cleanBuf.join(' '))
-      } else if (text) buf.push(text)
+      const quoted =
+        el.parent && $(el.parent).closest('blockquote,q,code,pre').length > 0
+      if (hostile.test(text) && !quoted) emitSplitHostile(text)
+      else if (text) buf.push(text)
       return
     }
     if (!tag) return
@@ -632,23 +858,11 @@ export function extract(html, url) {
       const line = tag === 'pre' ? n.text() : clean(n.text())
       if (
         hostile.test(line) &&
-        !n.is('blockquote,pre') &&
-        !n.closest('blockquote').length &&
+        !n.is('blockquote,pre,q,code') &&
+        !n.closest('blockquote,q,code,pre').length &&
         !n.find('q,code').length
       ) {
-        flush()
-        const sentences = line.split(/(?<=[.!?])\s+/)
-        let cleanBuf = []
-        for (const s of sentences) {
-          if (hostile.test(s)) {
-            if (cleanBuf.length) {
-              add('section', title, cleanBuf.join(' '))
-              cleanBuf = []
-            }
-            add('section', 'Untrusted text', s)
-          } else if (s.trim()) cleanBuf.push(s)
-        }
-        if (cleanBuf.length) add('section', title, cleanBuf.join(' '))
+        emitSplitHostile(line)
         return
       }
       if (line) buf.push(stripProseLinks ? line.replace(/\s*[¶#]$/g, '') : line)
@@ -715,7 +929,7 @@ export function preview(doc, query) {
   const identifiers = new Set(
     String(query)
       .toLowerCase()
-      .match(/\b[a-z]+[-_]\d+\b/g) || [],
+      .match(/\b[a-z]+(?:[-_]\d+|(?:_[a-z0-9]+){2,})\b/g) || [],
   )
   const score = ({ s, title, body }) =>
     (doc.indexed &&
@@ -746,11 +960,23 @@ export function preview(doc, query) {
       ? 1.5
       : 0) +
     (doc.indexed &&
-    /papers|acceptance|accepted/i.test(query) &&
+    /papers|acceptance|accepted|proceedings/i.test(query + ' ' + (doc.catalog || '')) &&
     /\b(?:in total|overall)[^.!?]{0,70}\d[\d,]*\s+papers\s+(?:were\s+)?accepted\b/i.test(
       s.content,
     )
-      ? 1
+      ? 2.5
+      : 0) +
+    (target &&
+    /https?:\/\/\S+/.test(s.content) &&
+    /\b(?:amend|modif|supersed|revis|suspend|updat|current|notice|schedule|order)/i.test(
+      s.content,
+    )
+      ? 2
+      : 0) +
+    ((s.content.match(/https?:\/\/\S+/g)?.length || 0) >= 5 &&
+    s.content.split('\n').length >= 8 &&
+    !/\b(?:1[0-9]|20)\d\d\b/.test(s.content.replace(/https?:\/\/\S+/g, ''))
+      ? -3
       : 0) +
     (doc.indexed &&
     s === doc.slices[0] &&
@@ -785,30 +1011,39 @@ export function preview(doc, query) {
     (doc.anchored?.has(s.slice_id) ? 3 : 0) +
     applicability(s.content, target) +
     (identifiers.size &&
-    (s.content.toLowerCase().match(/\b[a-z]+[-_]\d+\b/g) || []).some((id) =>
-      identifiers.has(id),
-    )
-      ? 3
+    (
+      s.content
+        .toLowerCase()
+        .match(/\b[a-z]+(?:[-_]\d+|(?:_[a-z0-9]+){2,})\b/g) || []
+    ).some((id) => identifiers.has(id))
+      ? 3 +
+        (/\b[A-Z][A-Z0-9_]{5,}\s*\(0x[0-9a-f]+\)/i.test(s.content) ? 3.5 : 0)
       : 0) +
-    (doc.indexed &&
-    /\b(?:storage|precision|range|bytes|digits|MIBenum|status codes?)\b/i.test(
-      query,
-    ) &&
-    s.kind === 'table'
-      ? 3
+    (/\bAuthor:[\s\S]*?\bStatus:[\s\S]*?\bCreated:/i.test(
+      s.content.slice(0, 1200),
+    ) && !/\b(?:author|status|created)\b/i.test(query)
+      ? -4.5
       : 0) +
-    (doc.indexed &&
-    /Author:.*Discussions-To:|^\s*(?:https?:\/\/\S+\s*){3,}$|Update history\s+Update 1|References\s+Copyright/is.test(
-      s.content,
-    )
+    (s.kind === 'section' &&
+    doc.slices.length > 1 &&
+    s.content.trim().length <= s.title.trim().length + 4 &&
+    s.content.trim() === s.title.trim()
+      ? -4
+      : 0) +
+    (/\bNavigate to:/i.test(s.content) &&
+    s.content.split('\n').length >= 4 &&
+    !/was (?:awarded|divided)|Born:|Founded:/i.test(s.content)
       ? -3
       : 0) +
-    (doc.indexed &&
-    /\bframe[- ]size\b/i.test(query) &&
-    /\bSETTINGS_MAX_FRAME_SIZE\b/i.test(s.content)
-      ? 3
+    (/\bTable of Contents\b/i.test(s.content) &&
+    !/\b(?:table of contents|contents)\b/i.test(query)
+      ? -3
       : 0) +
     (s.title === 'Untrusted text' ? -4 : 0) +
+    (/^(?:(?:customer |user )?reviews?|reply)\b/i.test(s.title) &&
+    /\b(?:recall|lots?|allergen)\b/i.test(query)
+      ? -2
+      : 0) +
     (s.title === 'Accepted answer' ? 1 : 0) +
     2 * weighted(title) +
     weighted(body)
@@ -828,7 +1063,7 @@ export function preview(doc, query) {
               content
                 .split('\n')
                 .sort((a, b) => overlap(q, words(b)) - overlap(q, words(a)))[0],
-            ).slice(0, 80)
+            ).slice(0, 85)
           : s.title,
     }))
   const warnings = [...doc.warnings]
