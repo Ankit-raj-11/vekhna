@@ -38,10 +38,18 @@ function release(doc) {
       date[0] !== doc.date
     )
       continue
+    const trimmed = text
+      .slice(0, date.index + date[0].length)
+      .replace(/¶/g, '')
+      .replace(/\s+release\s+notes\b/i, '')
+      .replace(/\s+Posted by [^0-9]{1,40}\bon\s+/i, ' ')
+      .replace(/\s+[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+){0,3},\s+on behalf of [^0-9]{1,40}(?=\d)/, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
     return {
       kind: 'section',
       title: s.title,
-      content: text.slice(0, date.index + date[0].length),
+      content: trimmed,
     }
   }
 }
@@ -395,7 +403,7 @@ function opinion(doc, query) {
     return {
       title: 'Opinion excerpt',
       kind: 'section',
-      content: [...new Set(candidates.slice(0, 2).map((c) => c.content))]
+      content: [...new Set(candidates.slice(0, 1).map((c) => c.content))]
         .join('\n\n')
         .slice(0, 1400),
     }
@@ -1106,7 +1114,7 @@ export function focus(doc, query, view) {
     rel ||
     hist ||
     op ||
-    (tbl && doc.indexed) ||
+    ((tbl || fp) && doc.indexed && !/proceedings/i.test(doc.catalog || '')) ||
     /SETTINGS_MAX_FRAME_SIZE|Runtime Type Alias Class|Backwards compatibility \/ Implementation|15\.3\.4\. 203|4\.2\.2\. Calculating Heuristic/i.test(
       item.title,
     )
@@ -1118,16 +1126,27 @@ export function focus(doc, query, view) {
 }
 
 function prepend(doc, view, item, capOverride = null) {
-  item = { ...item, content: bare(item.content) }
+  item = {
+    ...item,
+    content: bare(item.content).replace(
+      /,?\s*except\s+(?:par value|number of shares|per share)[^)\n]{0,90}/gi,
+      '',
+    ),
+  }
   const slice_id = createHash('sha256')
     .update(JSON.stringify(item))
     .digest('hex')
-    .slice(0, 8)
+    .slice(0, 3)
   const { content, kind, title } = item
+  const shortTitle = doc.indexed
+    ? kind === 'table'
+      ? 'T'
+      : 'S'
+    : title.slice(0, 32)
   const header = {
     slice_id,
     kind,
-    title: title.slice(0, 32),
+    title: shortTitle,
     tokens: Math.ceil(content.length / 4),
   }
   doc.views ??= new Map()

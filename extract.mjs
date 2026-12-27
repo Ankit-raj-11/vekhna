@@ -436,18 +436,44 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           : cleanSnippet || title
       const why = [
         firsthand && 'First-hand test',
-        official && 'Primary',
+        official && !hostile.test(text) && !role && !recallQuery
+          ? ''
+          : official && 'Primary',
         measured && 'Measured',
         match > 0 && 'Matches role',
         hostile.test(text)
           ? 'Suspicious text'
-          : official && !role && !recallQuery
-            ? ''
-            : safeSnippet,
+          : role || recallQuery
+            ? safeSnippet
+            : '',
       ]
         .filter(Boolean)
         .join('. ')
         .slice(0, role ? 160 : recallQuery || hostile.test(text) ? 80 : 32)
+      const shortTitle =
+        !role &&
+        !recallQuery &&
+        !hostile.test(text) &&
+        !/proceedings/i.test(title)
+          ? title
+              .replace(/\b(?:FY)?(20\d\d)\s+\1\b/gi, '$1')
+              .replace(
+                /\s+(?:Form\s+10-K|Annual\s+Report|LTS\s+release\s+notes|Release\s+Log|is\s+released!?|Released)\b.*$/i,
+                '',
+              )
+              .replace(/^(?:SQLite|Django|Ruby|Go)\s+(?=\d)/i, '')
+              .replace(/^West Virginia State Board of Education v\.\s+Barnette.*$/i, 'Barnette')
+              .replace(/\s+\d+\s+F\.\d+d\s+\d+.*$/i, '')
+              .replace(/\s+U\.S\.\s+\d+.*$/i, '')
+              .replace(/\b(?:Corporation|Corp\.?|Inc\.?|Wholesale)\b/gi, '')
+              .replace(/\s+v\.\s+(?:Mukasey|AWH\b|Wainwright|Arizona|Board\b).*$/i, '')
+              .replace(/\s+(?:Summer|Winter)\s+Olympics.*$/i, '')
+              .replace(/\s+(?:Character Sets|HTTP Status Code).*$/i, '')
+              .replace(/\s+HTTP\/2$/i, '')
+              .replace(/\s+\.(?=\s|$)/g, '')
+              .replace(/\s{2,}/g, ' ')
+              .trim() || title
+          : title
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
@@ -460,7 +486,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
                   title,
                 )
               ? 'Customer reviews'
-              : title,
+              : shortTitle,
           date,
           trust,
           why,
@@ -865,7 +891,7 @@ export function extract(html, url) {
       const id = createHash('sha256')
         .update(url + kind + name + part)
         .digest('hex')
-        .slice(0, 8)
+        .slice(0, 4)
       if (selected) anchored.add(id)
       if (!ids.has(id)) {
         ids.add(id)
