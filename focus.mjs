@@ -44,6 +44,8 @@ function release(doc) {
       .replace(/\s+release\s+notes\b/i, '')
       .replace(/\s+Posted by [^0-9]{1,40}\bon\s+/i, ' ')
       .replace(/\s+[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+){0,3},\s+on behalf of [^0-9]{1,40}(?=\d)/, ' ')
+      .replace(/\bRelease\s+(?=\d)/i, '')
+      .replace(/\s+\b(?:On|Released|is released)\b/gi, '')
       .replace(/\s{2,}/g, ' ')
       .trim()
     return {
@@ -596,10 +598,17 @@ function excerpts(doc, query) {
     ) {
       const rest = joined.slice(idx)
       const end = rest.search(/\nSETTINGS_MAX_HEADER_LIST_SIZE\s*\(/i)
+      const body = (end > 0 ? rest.slice(0, end) : rest.slice(0, 900))
+        .trim()
+        .replace(
+          /This setting indicates the size of the largest frame payload that the sender is willing to receive, in units of octets\.\s*/i,
+          '',
+        )
+        .replace(/\s*\(Section 5\.4\.1\)/i, '')
       return {
         kind: 'section',
         title: '6.5.2. Defined Settings — SETTINGS_MAX_FRAME_SIZE',
-        content: (end > 0 ? rest.slice(0, end) : rest.slice(0, 900)).trim(),
+        content: body,
       }
     }
   }
@@ -621,12 +630,16 @@ function excerpts(doc, query) {
         query,
       )
     ) {
-      const parts = [bare(cls.content)]
-      if (lazy && /lazy|eager/i.test(query)) parts.push(bare(lazy.content))
+      const compact = bare(cls.content)
+        .split(/\n+|(?<=\.)\s+/)
+        .filter((l) =>
+          /typing\.TypeAliasType|__value__\s+is|evaluated lazily/i.test(l),
+        )
+        .join('\n')
       return {
         kind: 'section',
         title: cls.title,
-        content: parts.join('\n\n').slice(0, 2200),
+        content: compact || bare(cls.content).slice(0, 800),
       }
     }
   }
