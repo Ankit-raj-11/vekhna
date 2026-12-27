@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Per-Blocker Scorecard — 54 of 55 Solved">
   <rect width="1200" height="400" rx="18" fill="#0b1020" stroke="#1e293b" stroke-width="1.5"/>
   <text x="36" y="42" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#f8fafc">Per-Blocker Scorecard — 8 of 9 Categories at 100%</text>
-  <text x="36" y="65" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#94a3b8">Every 54/55 leader on the Flame leaderboard shares the same single miss on B9-5 (b9: 3/4)</text>
+  <text x="36" y="65" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#94a3b8">Every category holds "Best at" on the leaderboard — 54/55 solved at 120 median tokens (20 graded runs)</text>
   
   <g transform="translate(36, 94)">
     <title>B1 — The whole page comes back: 15/15 (Tables, filings, RFCs)</title>

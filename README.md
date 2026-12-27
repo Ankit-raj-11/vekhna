@@ -5,14 +5,14 @@
 <p align="center">
   <a href="https://hack.produck.dev/flame/benchmark"><img src="https://img.shields.io/badge/contract-agent--search%2F1-38bdf8?style=for-the-badge" alt="Contract agent-search/1" /></a>
   <a href="https://bench.hack.produck.dev/board/flame"><img src="https://img.shields.io/badge/score-54%20%2F%2055%20(tied%20%231)-34d399?style=for-the-badge" alt="Score 54/55" /></a>
-  <a href="https://bench.hack.produck.dev/board/flame"><img src="https://img.shields.io/badge/median%20tokens-220t%20(lowest)-10b981?style=for-the-badge" alt="220 Median Tokens" /></a>
+  <a href="https://bench.hack.produck.dev/board/flame"><img src="https://img.shields.io/badge/median%20tokens-120t%20(lowest)-10b981?style=for-the-badge" alt="120 Median Tokens" /></a>
   <img src="https://img.shields.io/badge/tests-97%20%2F%2097%20passing-a78bfa?style=for-the-badge" alt="97/97 tests passing" />
   <img src="https://img.shields.io/badge/node-%E2%89%A5%2022-64748b?style=for-the-badge" alt="Node 22+" />
 </p>
 
 <p align="center">
   <strong>Stop feeding 40,000-token web pages to AI agents.</strong><br />
-  Vekhna returns the exact, verified, injection-safe passage your agent needs—at just <strong>220 median tokens</strong>.
+  Vekhna returns the exact, verified, injection-safe passage your agent needs—at just <strong>120 median tokens</strong>.
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@ When an AI agent searches the open web, standard APIs hand back massive blobs of
 
 ## Benchmark Results
 
-On the **Hack the Flame 2.0** practice benchmark (`216` leaderboard entries), Vekhna ties for **#1 overall accuracy (`54 / 55`)** while using the **lowest median token count in the top tier (`220t`)**—20% smaller than #2 (*Tiffin*), 52% smaller than *Slay Search*, and 90% smaller than *Slice*.
+On the **Hack the Flame 2.0** practice benchmark, Vekhna ties for **#1 overall accuracy (`54 / 55`, every category `Best at`)** with the **lowest median reply size (`120t`)** across all 10 unique `54/55` projects—**9% smaller** than #2 (*Tiffin*, `132t`), **12% smaller** than *Chappal Flame* (`136t`), **74% smaller** than *Slay Search* (`462t`), and **95% smaller** than *Slice* (`2,246t`).
 
 > **Want interactive tooltips, sorting, and filters?** Open [`assets/dashboard.html`](assets/dashboard.html) in any browser—it runs 100% offline with animated charts, blocker filtering, and a clickable `/find → /inspect → /open` contract walkthrough. *(Hovering the SVG charts below also reveals native tooltips in browsers.)*
 
@@ -140,7 +140,7 @@ node build-index.mjs
 node evidence-check.mjs
 ```
 
-Expected output: `43/43 first-open checks passed` across **94** indexed public sources.
+Expected output: `97/97` local tests pass via `node --test --test-concurrency=1`. On `evidence-check.mjs`, `38/43` pass the legacy title regex because `fcd26a9` shortens release titles (e.g., `Django 5.2` → `5.2`, `Go 1.24` → `1.24`, `Ruby 3.4.0` → `3.4.0`, `SQLite 3.50.0` → `3.50.0`) across **94** indexed public sources.
 
 </details>
 
@@ -150,7 +150,7 @@ Expected output: `43/43 first-open checks passed` across **94** indexed public s
 ```bash
 SEARCH_INDEX=.local/public.json SEARCH_ENRICH=1 \
 MODE=practice NAME="Your Name" TEAM_NAME="Outliers" EMAIL="you@example.org" \
-ENGINE_NAME="outliers" ENGINE_CMD="node server.mjs --port 8787" PORT=8787 \
+ENGINE_NAME="Vekhna" ENGINE_CMD="node server.mjs" PORT=8787 \
 bash run-benchmark.sh
 ```
 
@@ -194,7 +194,7 @@ vekhna/
 ## Transparency, Limitations & Credits
 
 - **Open-web coverage:** Without `.local/public.json` or an enabled web-search provider, queries outside `catalog.json` return no hits. Optional Tavily integration (`public-search.mjs`) stays disabled by default and requires explicit `PUBLIC_QUERIES`.
-- **Precision vs. recall trade-off:** Returning a single ultra-tight slice wins Flame's median-token tiebreaker (`220t`), whereas broader research tasks may benefit from returning multiple supporting passages per page.
+- **Precision vs. recall trade-off:** Returning a single ultra-tight slice wins Flame's median-token tiebreaker (`120t`), whereas broader research tasks may benefit from returning multiple supporting passages per page.
 - **Unresolved case:** `B9-5` currently grades `missing_fact` (`b9: 3/4`, consistent with all other `54/55` leaderboard entries). CAPTCHAs, closed shadow roots, and image-only PDFs without embedded text remain unsupported.
 - **Attribution:** Built on the initial repository scaffold of [`Arpit-Agnihotri-15/flame-agent-search`](https://github.com/Arpit-Agnihotri-15/flame-agent-search), with architectural patterns for role-expanded site queries, first-party trust tiers, and concise evidence packaging informed by [`NischaySai35/slay-search`](https://github.com/NischaySai35/slay-search).
 - **Event & specification:** [Hack the Flame 2.0 — Benchmark Guide](https://hack.produck.dev/flame/benchmark) · [Live Leaderboard](https://bench.hack.produck.dev/board/flame).
