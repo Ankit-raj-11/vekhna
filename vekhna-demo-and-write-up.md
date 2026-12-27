@@ -10,7 +10,7 @@
 
 **Vekhna** is a local HTTP search engine implementing the `agent-search/1` contract (`POST /find`, `POST /inspect`, `POST /open`) for AI agents. Instead of handing an LLM an entire 40,000-token web page, Vekhna resolves the right source, strips boilerplate and prompt-injection noise, checks effective dates and role relevance, and returns **only the exact evidence slice required**.
 
-On the **Hack the Flame 2.0** practice benchmark, Vekhna scored **54 / 55** with **220 median reply tokens**—tied **1st (`1=`)** out of 216 leaderboard entries and achieving the **lowest median token count in the `54/55` tier**.
+On the **Hack the Flame 2.0** practice benchmark (`bf5d3050`), Vekhna scored **54 / 55** with **120 median reply tokens**—tied **1st (`1=`)** with every category `Best at`. On the **one-shot final run (`8324f15b`)**, it scored **1 / 51** with **4,246 median reply tokens** (`B8: 1/1`, `0` on the other 9 categories) because `TAVILY_ENABLED=false` left `57/76` open-web `/find` calls without live search and practice-overfit output trimming hurt unseen live sites. Post-final fixes now add keyless live search (Exa MCP + Wikipedia API), a local relevance gate, primary-source ranking, `8s` per-host timeouts, and restored readable titles/`why`/`8`-char `slice_id`/multi-slice outlines.
 
 ---
 
@@ -84,7 +84,7 @@ xychart-beta
 
 - Used the official Hack the Flame 2.0 runner (`run-benchmark.sh`) for local `MODE=check` validation and hosted `MODE=practice` benchmarking across iterative improvement cycles.
 - Used an isolated local workflow (see [WORKFLOW.md](WORKFLOW.md)) with telemetry off and strict secret hygiene (`.local/` gitignored; no credentials, emails, cookies, or private run handles committed).
-- **Honest trace status:** This submission reports verified hosted practice scores (`54/55 @ 220t`) and local automated tests (`97/97`, `43/43`). Update this line only after running and verifying a live `produck check` plugin build trace.
+- **Honest trace & score status:** Reports both verified hosted results — **practice `bf5d3050`: `54/55 @ 120t`** and **final `8324f15b`: `1/51 @ 4,246t`** — plus offline checks (`97/97` tests). No verified `produck check` plugin build trace is claimed yet, and `Ankit-raj-11/vekhna` must be made public before final hand-in.
 - **Attribution:** Built on the initial scaffold of `Arpit-Agnihotri-15/flame-agent-search`, with architectural patterns for role-expanded search, first-party trust tiers, and concise evidence selection adapted from `NischaySai35/slay-search`.
 
 ---

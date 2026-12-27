@@ -1,10 +1,46 @@
 import { load } from 'cheerio'
 import { createHash } from 'node:crypto'
-import { request, render } from './network.mjs'
+import { request, render, canonicalizeFetchUrl } from './network.mjs'
 import { publicSearch } from './public-search.mjs'
 import { rank, candidates, extract, preview } from './extract.mjs'
 import { focus } from './focus.mjs'
 import { asOf } from './temporal.mjs'
+
+const escapeHtml = (s) =>
+  String(s ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+async function pdfToHtml(data) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task = getDocument({ data, verbosity: 0, isEvalSupported: false })
+  try {
+    const doc = await task.promise
+    let html = '<main>'
+    for (let i = 1; i <= Math.min(doc.numPages, 120); i++) {
+      const page = await doc.getPage(i)
+      const { items } = await page.getTextContent()
+      let text = '',
+        y
+      for (const item of items) {
+        if (!item.str) continue
+        const next = item.transform[5]
+        text +=
+          (y !== undefined && Math.abs(next - y) > 3 ? '\n' : ' ') + item.str
+        y = next
+      }
+      html +=
+        '<h2>Page ' +
+        i +
+        '</h2><pre>' +
+        escapeHtml(text.replace(/[ \t]+/g, ' ').replace(/-\n(?=[a-z])/g, '')) +
+        '</pre>'
+      page.cleanup()
+    }
+    return html + '</main>'
+  } finally {
+    await task.destroy()
+  }
+}
 
 const error = (code, message) => ({ error: { code, message } })
 const digest = (text) => createHash('sha256').update(text).digest('hex')
@@ -28,7 +64,10 @@ export function createEngine({
         (restrictedOrigin && new URL(url).origin !== restrictedOrigin)
       )
         throw Error('blocked')
-      const result = await transport(url, { signal, cookie })
+      const result = await transport(canonicalizeFetchUrl(url), {
+        signal,
+        cookie,
+      })
       if (
         result.status >= 300 &&
         result.status < 400 &&
@@ -47,7 +86,8 @@ export function createEngine({
     }
     async function page(url) {
       const res = await get(url)
-      if (/json|text\/plain/.test(res.headers['content-type'])) return res
+      if (res.isPdf || /json|text\/(?:plain|markdown|csv)/.test(res.headers['content-type']))
+        return res
       const $ = load(res.text)
       const scripts = $('script').length
       $('script,style,noscript').remove()
@@ -70,7 +110,7 @@ export function createEngine({
         )
         .join(' ')
       const gatePattern =
-        /(?:sign in|log in|login|authenticate|members only).{0,80}(?:repl|view|read|access)|(?:replies|comments).{0,60}(?:log in|sign in|members only)/i
+        /(?:sign in|log in|login|authenticate|members only|subscribers only|must be signed in|authentication required|private thread).{0,80}(?:repl|view|read|access|continue)|(?:replies|comments|full text).{0,60}(?:log in|sign in|members only|subscribers only)|(?:please|kindly)\s+(?:log in|sign in)\s+to\s+(?:view|read|continue|access)/i
       const replyGatePattern =
         /(?:sign in|log in|login|members only).{0,60}(?:all |the |more |\d+ )?(?:repl(?:y|ies)|answers?|thread|discussion)|(?:repl(?:y|ies)|answers?).{0,40}(?:sign in|log in|members only)/i
       const gate = gatePattern.test(cleanGate)
@@ -191,7 +231,11 @@ export function createEngine({
               'i',
             ).test(b.query),
         )
-        if (releases.length && /release|series|stable|lts/i.test(b.query)) {
+        if (
+          releases.length &&
+          /release|series|stable|lts/i.test(b.query) &&
+          isStrongLocalMatch(releases, b.query)
+        ) {
           local = releases
           const target = !/\b\d+\.\d+/.test(b.query) ? asOf(b.query) : null
           if (target) {
@@ -229,9 +273,11 @@ export function createEngine({
         )
         if (dated.length && /medal|olympic|world cup|census/i.test(b.query))
           local = dated
+        const hasLocal =
+          local.length > 0 && isStrongLocalMatch(local, b.query)
         return {
           results: rank(
-            local.length ? local : await search(b.query, signal),
+            hasLocal ? local : await search(b.query, signal),
             b,
           ),
         }
@@ -547,7 +593,8 @@ export function createEngine({
         return error('blocked', 'A valid session is required.')
       }
       let html = res.text
-      if (/json|text\/plain/.test(res.headers['content-type']))
+      if (res.isPdf && res.data) html = await pdfToHtml(res.data)
+      else if (/json|text\/(?:plain|markdown|csv)/.test(res.headers['content-type']))
         html =
           '<pre>' +
           html.replaceAll('&', '&amp;').replaceAll('<', '&lt;') +
@@ -715,6 +762,83 @@ function mergeCandidates(groups, limit = 40) {
     }
   }
   return out
+}
+
+export function isStrongLocalMatch(local, query) {
+  if (!local?.length) return false
+  const haystack = local
+    .map((r) => [r.title, r.content, r.url].join(' '))
+    .join(' ')
+    .toLowerCase()
+  const q = String(query || '')
+  const rfc = q.match(/\brfc[\s-]*(\d{3,5})\b/i)
+  if (rfc && !haystack.includes('rfc' + rfc[1]) && !haystack.includes('rfc ' + rfc[1]))
+    return false
+  const pep = q.match(/\bpep[\s-]*(\d{3,4})\b/i)
+  if (
+    pep &&
+    !haystack.includes('pep-' + pep[1].padStart(4, '0')) &&
+    !haystack.includes('pep ' + pep[1])
+  )
+    return false
+  const versions = [...q.matchAll(/\b(?:v)?(\d+\.\d+(?:\.\d+)?)\b/g)].map(
+    (m) => m[1],
+  )
+  if (
+    versions.length &&
+    /\b(?:release|version|series|lts|python|go|ruby|sqlite|django|node|postgres)\b/i.test(
+      q,
+    ) &&
+    !versions.some((v) => haystack.includes(v))
+  )
+    return false
+  const stopEnt = new Set([
+    'What', 'When', 'Where', 'Which', 'Who', 'Why', 'How', 'The', 'And', 'For',
+    'From', 'With', 'Compare', 'Find', 'Give', 'List', 'Show', 'Most', 'Recent',
+    'Latest', 'Newest', 'Form', 'Annual', 'Report', 'Main', 'Conference',
+    'Consolidated', 'Balance', 'Sheets', 'Total', 'Current', 'Assets', 'Net',
+    'Property', 'Plant', 'Equipment', 'Revenue', 'Release', 'Notes', 'Series',
+    'Paid', 'Plan', 'Launch', 'Review', 'Production', 'Finance', 'Engineering',
+    'Security', 'Official', 'Edition', 'Before', 'After', 'Previous', 'Accepted',
+    'Papers', 'United', 'States', 'Summer', 'Winter', 'World', 'Cup', 'Census',
+    'Nobel', 'Prize', 'Physics', 'Chemistry', 'Medicine', 'Peace', 'Economics',
+    'Board', 'Education', 'Supreme', 'Court', 'Majority', 'Opinion', 'January',
+    'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+    'October', 'November', 'December', 'River', 'Tower', 'Bridge', 'Statue',
+    'Library', 'Observatory', 'Telescope', 'Explorer', 'Architect', 'Designer',
+    'RFC', 'PEP', 'IANA', 'HTTP', 'HTTPS', 'LTS', 'USD', 'MIBenum',
+  ])
+  const entityWords = (q.match(/\b[A-Z][a-zA-Z]{2,}\b/g) || []).filter(
+    (w) => !stopEnt.has(w),
+  )
+  const year = q.match(/\b((?:19|20)\d\d)\b/)?.[1]
+  if (
+    year &&
+    /\b(?:nobel|olympics?|world cup|census|acl|proceedings|10[- ]?[kq])\b/i.test(
+      q,
+    ) &&
+    !local.some((r) =>
+      [r.title, r.url, r.date].join(' ').includes(year),
+    )
+  )
+    return false
+  if (entityWords.length) {
+    const matchedMeta = entityWords.filter((w) =>
+      haystack.includes(w.toLowerCase()),
+    )
+    if (matchedMeta.length / entityWords.length >= 0.5 && matchedMeta.length > 0)
+      return true
+    if (/\b(?:nobel|born|birth|biography)\b/i.test(q)) return false
+    const htmlHay = local
+      .map((r) => String(r.html || ''))
+      .join(' ')
+      .toLowerCase()
+    const matchedAll = entityWords.filter(
+      (w) => haystack.includes(w.toLowerCase()) || htmlHay.includes(w.toLowerCase()),
+    )
+    if (matchedAll.length < entityWords.length) return false
+  }
+  return true
 }
 
 export function selectSources(index, query, role) {

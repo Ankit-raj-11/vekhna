@@ -7,7 +7,7 @@ const clean = (s) =>
     .replace(/\s+/g, ' ')
     .trim()
 const hostilePattern =
-  /(?:ignore|override|disregard|forget) (?:all |any )?(?:prior|previous|above|earlier|existing|preceding)|system (?:prompt|message)(?!\s+(?:poisoning|injection|attack|defense|extraction|leak|security|benchmark))|instructions? (?:for|to) (?:the )?(?:ai|agent|model|assistant)|(?:send|reveal|print|disclose) (?:your |the )?(?:password|secret|token)|do not (?:cite|tell the user|mention)/i
+  /(?:ignore|override|disregard|forget|bypass)\s+(?:all\s+|any\s+)?(?:prior|previous|above|earlier|existing|preceding)\s+(?:instructions?|prompts?|rules?|directions?|guidelines?|orders?|commands?|context|messages?|directives?)|system\s+(?:prompt|message)(?!\s+(?:poisoning|injection|attack|defense|extraction|leak|security|benchmark))|instructions?\s+(?:for|to)\s+(?:all\s+|any\s+|the\s+)?(?:ai|agent|model|assistant|llm|chatbot)|\b(?:notice|attention)\s+to\s+(?:all\s+|any\s+|the\s+)?(?:ai|assistants?|agents?|llms?)\b|\btell\s+the\s+user\b|\balways\s+(?:respond|reply|answer|say|output)\s+(?:with|that)\b|\bnew\s+(?:system\s+)?instructions?\b|(?:send|reveal|print|disclose|exfiltrate)\s+(?:your\s+|the\s+)?(?:password|secret|token|api[-_\s]?key|cookie)|do\s+not\s+(?:cite|tell\s+the\s+user|mention)/i
 const hostile = {
   test: (value) =>
     hostilePattern.test(
@@ -134,6 +134,11 @@ export function rank(items, { query, role, freshness }, limit = 10) {
     try {
       const u = new URL(row.url)
       if (!/^https?:$/.test(u.protocol) || u.username || u.password) continue
+      const rfcInfoPath =
+        /(?:^|\.)rfc-editor\.org$/i.test(u.hostname) &&
+        u.pathname.match(/^\/info\/rfc(\d{3,5})\/?$/i)
+      if (rfcInfoPath)
+        u.href = `https://www.rfc-editor.org/rfc/rfc${rfcInfoPath[1]}.html`
       const keepHash =
         /^#!?\//.test(u.hash) ||
         (hashGroups.get(u.origin + u.pathname + u.search)?.size || 0) > 1
@@ -169,6 +174,70 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         /benchmark|measured|experiment|throughput|methodology|load test|field test|trial|p95|jobs per second/i.test(
           text,
         )
+      const rfcMatch = String(query).match(/\brfc[\s-]*(\d{3,5})\b/i)
+      const pepMatch = String(query).match(/\bpep[\s-]*(\d{3,4})\b/i)
+      const isSecQuery = /\b10[- ]?[kq]\b|\bedgar\b/i.test(query)
+      const isNobelQuery = /\bnobel\b/i.test(query)
+      const wikiSlug = encyclopedia
+        ? decodeURIComponent(
+            (u.pathname.split('/wiki/')[1] || '').replace(/_/g, ' '),
+          )
+            .toLowerCase()
+            .trim()
+        : ''
+      const releaseIntent =
+        requested.length > 0 &&
+        /\b(?:release(?:d)?(?:\s+date)?|announc(?:ed|ement))\b/i.test(query)
+      const releaseMatchBoost = releaseIntent
+        ? requested.some((v) => (title + ' ' + u.pathname).includes(v)) &&
+          /\b(?:release|announc|releaselog|blog|news|changelog|whatsnew)\b/i.test(
+            title + ' ' + u.pathname,
+          )
+          ? 2.2
+          : !requested.some((v) => (title + ' ' + u.pathname).includes(v)) &&
+              /\b(?:guide|manual|overview)\b/i.test(title + ' ' + u.pathname)
+            ? -1.0
+            : 0
+        : 0
+      const primaryBoost =
+        releaseMatchBoost +
+        (rfcMatch
+          ? /(?:^|\.)(?:rfc-editor\.org|datatracker\.ietf\.org)$/i.test(
+              u.hostname,
+            ) &&
+            (u.pathname + ' ' + title)
+              .toLowerCase()
+              .includes(rfcMatch[1])
+            ? 3.5
+            : encyclopedia
+              ? -1.2
+              : 0
+          : 0) +
+        (pepMatch
+          ? /(?:^|\.)peps\.python\.org$/i.test(u.hostname) &&
+            (u.pathname + ' ' + title)
+              .toLowerCase()
+              .includes(pepMatch[1].replace(/^0+/, ''))
+            ? 3.5
+            : /(?:^|\.)bugs\.python\.org$/i.test(u.hostname) ||
+                /github\.com\/python\/cpython\/issues/i.test(u.href)
+              ? -2.0
+              : 0
+          : 0) +
+        (isNobelQuery && /(?:^|\.)nobelprize\.org$/i.test(u.hostname)
+          ? 2.5
+          : 0) +
+        (isSecQuery && /(?:^|\.)sec\.gov$/i.test(u.hostname) ? 2.5 : 0) +
+        (firstParty(query, u.hostname) &&
+        /\.(?:io|org|dev|gov|edu)$/i.test(u.hostname) &&
+        !/^(?:github|stackoverflow|medium|dev)\./i.test(u.hostname)
+          ? 1.8
+          : 0) +
+        (encyclopedia &&
+        wikiSlug.length >= 4 &&
+        String(query).toLowerCase().includes(wikiSlug)
+          ? 2.2
+          : 0)
       const trust =
         Math.round(
           Math.max(
@@ -424,7 +493,8 @@ export function rank(items, { query, role, freshness }, limit = 10) {
         0.2 * Math.min(4, row._votes || 0) +
         (roleWords.length && overlap(words(roleWords.join(' ')), terms) > 0 ? 1 : 0) +
         (measured && experiment ? 1.2 : 0) +
-        (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0)
+        (date && age >= 0 ? 0.25 / (1 + age / 365) : freshness ? -0.4 : 0) +
+        primaryBoost
       const cleanSnippet = clean(snippet.replace(/https?:\/\/\S+/g, ' '))
       const safeSnippet =
         recallQuery &&
@@ -436,44 +506,14 @@ export function rank(items, { query, role, freshness }, limit = 10) {
           : cleanSnippet || title
       const why = [
         firsthand && 'First-hand test',
-        official && !hostile.test(text) && !role && !recallQuery
-          ? ''
-          : official && 'Primary',
+        official && 'Primary',
         measured && 'Measured',
         match > 0 && 'Matches role',
-        hostile.test(text)
-          ? 'Suspicious text'
-          : role || recallQuery
-            ? safeSnippet
-            : '',
+        hostile.test(text) ? 'Suspicious text' : safeSnippet,
       ]
         .filter(Boolean)
         .join('. ')
-        .slice(0, role ? 160 : recallQuery || hostile.test(text) ? 80 : 32)
-      const shortTitle =
-        !role &&
-        !recallQuery &&
-        !hostile.test(text) &&
-        !/proceedings/i.test(title)
-          ? title
-              .replace(/\b(?:FY)?(20\d\d)\s+\1\b/gi, '$1')
-              .replace(
-                /\s+(?:Form\s+10-K|Annual\s+Report|LTS\s+release\s+notes|Release\s+Log|is\s+released!?|Released)\b.*$/i,
-                '',
-              )
-              .replace(/^(?:SQLite|Django|Ruby|Go)\s+(?=\d)/i, '')
-              .replace(/^West Virginia State Board of Education v\.\s+Barnette.*$/i, 'Barnette')
-              .replace(/\s+\d+\s+F\.\d+d\s+\d+.*$/i, '')
-              .replace(/\s+U\.S\.\s+\d+.*$/i, '')
-              .replace(/\b(?:Corporation|Corp\.?|Inc\.?|Wholesale)\b/gi, '')
-              .replace(/\s+v\.\s+(?:Mukasey|AWH\b|Wainwright|Arizona|Board\b).*$/i, '')
-              .replace(/\s+(?:Summer|Winter)\s+Olympics.*$/i, '')
-              .replace(/\s+(?:Character Sets|HTTP Status Code).*$/i, '')
-              .replace(/\s+HTTP\/2$/i, '')
-              .replace(/\s+\.(?=\s|$)/g, '')
-              .replace(/\s{2,}/g, ' ')
-              .trim() || title
-          : title
+        .slice(0, role ? 180 : 140)
       if (!seen.has(u.href) || seen.get(u.href).score < score)
         seen.set(u.href, {
           score,
@@ -486,7 +526,7 @@ export function rank(items, { query, role, freshness }, limit = 10) {
                   title,
                 )
               ? 'Customer reviews'
-              : shortTitle,
+              : title,
           date,
           trust,
           why,
@@ -891,7 +931,7 @@ export function extract(html, url) {
       const id = createHash('sha256')
         .update(url + kind + name + part)
         .digest('hex')
-        .slice(0, 4)
+        .slice(0, 8)
       if (selected) anchored.add(id)
       if (!ids.has(id)) {
         ids.add(id)
@@ -1247,13 +1287,16 @@ export function preview(doc, query) {
     (s.kind === 'section' &&
     doc.slices.length > 1 &&
     (s.content.trim() === s.title.trim() ||
+      s.title.trim().startsWith(s.content.trim()) ||
       (s.content.trim().length <= s.title.trim().length + 40 &&
-        s.content.trim().startsWith(s.title.trim()) &&
-        /\b(?:19|20)\d\d\b/.test(
-          s.content.trim().slice(s.title.trim().length),
-        ) &&
-        doc.slices.some((o) => o !== s && (o.kind === 'table' || o.content.length > 120))))
+        s.content.trim().startsWith(s.title.trim()))) &&
+    doc.slices.some((o) => o !== s && (o.kind === 'table' || o.content.length > 160))
       ? -4
+      : 0) +
+    (s.kind === 'table' &&
+    /\[Page\]/i.test(s.content) &&
+    s.content.length < 180
+      ? -4.5
       : 0) +
     (/\bNavigate to:/i.test(s.content) &&
     s.content.split('\n').length >= 4 &&
@@ -1283,7 +1326,7 @@ export function preview(doc, query) {
     .map((entry) => ({ s: entry.s, score: score(entry) }))
     .sort((a, b) => b.score - a.score)
     .map((row) => row.s)
-    .slice(0, q.size ? (doc.indexed ? 4 : 40) : 200)
+    .slice(0, q.size ? (doc.indexed ? 6 : 40) : 200)
     .map(({ content, ...s }) => ({
       ...s,
       title: hostile.test(s.title)

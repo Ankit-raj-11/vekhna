@@ -8,8 +8,29 @@ export function publicAddress(address) {
   return ipaddr.process(address).range() === 'unicast'
 }
 
-export async function request(url, { cookie, body, type, signal } = {}) {
-  const u = new URL(url)
+export function canonicalizeFetchUrl(raw) {
+  const u = new URL(raw)
+  u.hash = ''
+  if (
+    /(?:^|\.)sec\.gov$/i.test(u.hostname) &&
+    /^\/ix(?:\/index\.html)?$/i.test(u.pathname)
+  ) {
+    const doc = u.searchParams.get('doc')
+    if (doc && doc.startsWith('/Archives/edgar/'))
+      return 'https://www.sec.gov' + doc
+  }
+  const rfcInfo =
+    /(?:^|\.)rfc-editor\.org$/i.test(u.hostname) &&
+    u.pathname.match(/^\/info\/rfc(\d{3,5})\/?$/i)
+  if (rfcInfo) return `https://www.rfc-editor.org/rfc/rfc${rfcInfo[1]}.html`
+  return u.href
+}
+
+export async function request(
+  url,
+  { cookie, body, type, signal, timeoutMs = 8000 } = {},
+) {
+  const u = new URL(canonicalizeFetchUrl(url))
   if (!/^https?:$/.test(u.protocol) || u.username || u.password)
     throw Error('blocked')
   const host = u.hostname.replace(/^\[|\]$/g, '')
@@ -17,9 +38,12 @@ export async function request(url, { cookie, body, type, signal } = {}) {
   if (!ips.length || !ips.every((ip) => publicAddress(ip.address)))
     throw Error('blocked')
   const { address, family } = ips[0]
+  const reqSignal = signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs)
   return new Promise((resolve, reject) => {
     const headers = {
-      'user-agent': 'Vekhna/1.0',
+      'user-agent': 'Vekhna/1.0 (+https://github.com/Ankit-raj-11/vekhna)',
       'accept-encoding': 'identity',
     }
     if (cookie) headers.cookie = cookie
@@ -30,7 +54,7 @@ export async function request(url, { cookie, body, type, signal } = {}) {
       u,
       {
         agent: false,
-        signal,
+        signal: reqSignal,
         headers,
         method: body ? 'POST' : 'GET',
         autoSelectFamily: false,
@@ -41,13 +65,19 @@ export async function request(url, { cookie, body, type, signal } = {}) {
           const chunks = []
           let size = 0
           for await (const chunk of res) {
-            if ((size += chunk.length) > 5_000_000) throw Error('unsupported')
+            if ((size += chunk.length) > 12_000_000) throw Error('unsupported')
             chunks.push(chunk)
           }
+          const buf = Buffer.concat(chunks)
+          const ct = String(res.headers['content-type'] || '').toLowerCase()
+          const isPdf =
+            /application\/pdf/.test(ct) ||
+            (buf.length >= 5 && buf.subarray(0, 5).toString() === '%PDF-')
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            text: Buffer.concat(chunks).toString(),
+            text: isPdf ? '' : buf.toString(),
+            ...(isPdf ? { isPdf: true, data: new Uint8Array(buf) } : {}),
           })
         } catch (e) {
           reject(e)

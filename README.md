@@ -38,7 +38,29 @@ When an AI agent searches the open web, standard APIs hand back massive blobs of
 
 ---
 
-## Benchmark Results
+> **Honest Final vs. Practice Results:** Our curated-index practice build (`bf5d3050`) scored **`54 / 55` @ `120t` median** (every category `Best at`), while our **one-shot final run (`8324f15b`) scored `1 / 51` @ `4,246t` median** (`B8: 1/1`, `0` on the other 9 categories) because `TAVILY_ENABLED=false` left `57/76` open-web `/find` calls without live search and practice-overfit output trimming degraded unseen live sites. See [Final vs. Practice Analysis](#final-vs-practice-results) below for the full breakdown and fixes implemented after `8324f15b`.
+
+## Final vs. Practice Results
+
+| Blocker | Category | Final (`8324f15b`) | Practice (`bf5d3050`) |
+| --- | --- | :---: | :---: |
+| **B1** | The whole page comes back | 0 / 9 | 15 / 15 |
+| **B2** | The link doesn't back the claim | 0 / 7 | 9 / 9 |
+| **B3** | Pages can give orders | 0 / 5 | 2 / 2 |
+| **B4** | Locked pages look empty | 0 / 4 | 1 / 1 |
+| **B5** | Old pages win | 0 / 4 | 6 / 6 |
+| **B6** | Spam looks like an answer | 0 / 4 | 1 / 1 |
+| **B7** | Charts and tables get lost | 0 / 6 | 8 / 8 |
+| **B8** | New blocker introduced in final | **1 / 1** | — |
+| **B9** | Everyone gets the same results | 0 / 4 | 3 / 4 |
+| **B10** | One answer needs many pages | 0 / 7 | 9 / 9 |
+| **Total** | | **1 / 51** (`4,246t`) | **54 / 55** (`120t`) |
+
+**Post-final fixes implemented:** keyless live open-web search (`livePublicSearch` in [`public-search.mjs`](public-search.mjs) using Exa MCP + Wikipedia API, wired in [`server.mjs`](server.mjs)), entity/identifier relevance gate (`isStrongLocalMatch` in [`engine.mjs`](engine.mjs)), primary-source ranking (`peps.python.org > bugs.python.org`, `rfc-editor.org > Wikipedia`, `nobelprize.org`, `sec.gov`, exact-title Wikipedia in [`extract.mjs`](extract.mjs)), restored readable titles/`why`/`8`-char `slice_id`/multi-slice outlines, `8s` per-request timeouts in [`network.mjs`](network.mjs), and broadened login-gate/injection wording checks.
+
+---
+
+## Benchmark Results (Practice `bf5d3050`)
 
 On the **Hack the Flame 2.0** practice benchmark, Vekhna ties for **#1 overall accuracy (`54 / 55`, every category `Best at`)** with the **lowest median reply size (`120t`)** across all 10 unique `54/55` projects—**9% smaller** than #2 (*Tiffin*, `132t`), **12% smaller** than *Chappal Flame* (`136t`), **74% smaller** than *Slay Search* (`462t`), and **95% smaller** than *Slice* (`2,246t`).
 

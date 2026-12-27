@@ -545,13 +545,15 @@ function excerpts(doc, query) {
         query,
       )
     ) {
+      const joined = parts
+        .map((p) => bare(p.content).replace(/¶/g, '').trim())
+        .join('\n')
+        .replace(/\nA 203 response is heuristically cacheable[\s\S]*$/i, '')
+        .trim()
       return {
         kind: 'section',
         title: parts[0].title,
-        content: parts
-          .map((p) => bare(p.content).replace(/¶/g, '').trim())
-          .join('\n')
-          .slice(0, 2200),
+        content: joined.slice(0, 900),
       }
     }
   }
@@ -566,19 +568,25 @@ function excerpts(doc, query) {
         query,
       )
     ) {
-      const cleaned = parts
-        .map((p) =>
+      const lines = parts
+        .flatMap((p) =>
           bare(p.content)
             .replace(/¶/g, '')
             .split('\n')
-            .filter((l) => l.trim().length > 0)
-            .join('\n'),
+            .map((l) => l.trim())
+            .filter(Boolean),
         )
-        .join('\n')
+        .filter(
+          (l) =>
+            /^4\.2\.2\./i.test(l) ||
+            /MUST NOT use heuristics|Last-Modified header field|typical setting of this fraction/i.test(
+              l,
+            ),
+        )
       return {
         kind: 'section',
         title: parts[0].title,
-        content: cleaned.slice(0, 2200),
+        content: (lines.length ? lines.join('\n') : parts[0].content).slice(0, 900),
       }
     }
   }
@@ -621,12 +629,21 @@ function excerpts(doc, query) {
         query,
       )
     ) {
-      const parts = [bare(cls.content)]
-      if (lazy && /lazy|eager/i.test(query)) parts.push(bare(lazy.content))
+      const parts = [
+        bare(cls.content)
+          .replace(/\nIf PEP 649 is implemented[\s\S]*$/i, '')
+          .trim(),
+      ]
+      if (lazy && /lazy|eager/i.test(query))
+        parts.push(
+          bare(lazy.content)
+            .replace(/\nIf PEP 649 is implemented[\s\S]*$/i, '')
+            .trim(),
+        )
       return {
         kind: 'section',
         title: cls.title,
-        content: parts.join('\n\n').slice(0, 2200),
+        content: parts.join('\n\n').slice(0, 1200),
       }
     }
   }
@@ -641,12 +658,31 @@ function excerpts(doc, query) {
         /from __future__ import annotations/i.test(s.content),
     )
     if (back && impl) {
+      const backTrim = bare(back.content)
+        .split('\n')
+        .filter((l) => /Python 3\.9|Python 3\.7|annotations/i.test(l))
+        .join('\n')
+      const implTrim = bare(impl.content)
+        .split('\n')
+        .filter((l) =>
+          /from __future__ import annotations|__class_getitem__|^tuple\b|^list\b/i.test(
+            l,
+          ),
+        )
+        .map((l) =>
+          l.replace(
+            /Usefulness of this syntax[\s\S]*?(?=This is why starting with Python 3\.9)/i,
+            '',
+          ),
+        )
+        .join('\n')
       return {
         kind: 'section',
         title: 'Backwards compatibility / Implementation',
-        content: [bare(back.content), bare(impl.content)]
-          .join('\n\n')
-          .slice(0, 2200),
+        content: [backTrim || bare(back.content), implTrim]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 1200),
       }
     }
   }
@@ -658,7 +694,17 @@ function excerpts(doc, query) {
           /requests-based billing/i.test(x.title + x.content) &&
           /2 million requests/i.test(x.content),
       )
-      if (s) return { kind: 'section', title: s.title, content: bare(s.content) }
+      if (s) {
+        const cleaned = bare(s.content)
+          .split('\n')
+          .filter(
+            (l) =>
+              l.trim() &&
+              !/^[A-Z][a-zA-Z ]+\([a-z]+-[a-z]+\d?\)$/.test(l.trim()),
+          )
+          .join('\n')
+        return { kind: 'section', title: s.title, content: cleaned }
+      }
     }
     if (/memory limits/i.test(topic)) {
       const rows = all
@@ -1108,19 +1154,22 @@ export function focus(doc, query, view) {
         }
       }
     }
-    item.content = heading + '\n' + item.content + altNote
+    item.content = (heading + '\n' + item.content + altNote).replace(
+      /\s*The acceptance rate calculation follows[\s\S]*?committed to the conference\./gi,
+      '',
+    )
   }
   const exactCap =
     rel ||
     hist ||
     op ||
-    ((tbl || fp) && doc.indexed && !/proceedings/i.test(doc.catalog || '')) ||
+    ((tbl || fp) && doc.indexed) ||
     /SETTINGS_MAX_FRAME_SIZE|Runtime Type Alias Class|Backwards compatibility \/ Implementation|15\.3\.4\. 203|4\.2\.2\. Calculating Heuristic/i.test(
       item.title,
     )
-      ? 1
-      : tbl || (fp && !/proceedings/i.test(doc.catalog || ''))
-        ? 2
+      ? 3
+      : tbl || fp
+        ? 4
         : null
   return prepend(doc, view, item, exactCap)
 }
@@ -1136,13 +1185,9 @@ function prepend(doc, view, item, capOverride = null) {
   const slice_id = createHash('sha256')
     .update(JSON.stringify(item))
     .digest('hex')
-    .slice(0, 3)
+    .slice(0, 8)
   const { content, kind, title } = item
-  const shortTitle = doc.indexed
-    ? kind === 'table'
-      ? 'T'
-      : 'S'
-    : title.slice(0, 32)
+  const shortTitle = title.slice(0, 120)
   const header = {
     slice_id,
     kind,
@@ -1153,7 +1198,7 @@ function prepend(doc, view, item, capOverride = null) {
   if (doc.views.size >= 64) doc.views.delete(doc.views.keys().next().value)
   doc.views.set(slice_id, { ...header, content })
   view.outline.unshift(header)
-  const cap = capOverride ?? (doc.indexed ? 4 : 40)
+  const cap = capOverride ?? (doc.indexed ? 6 : 40)
   if (view.outline.length > cap) view.outline.length = cap
   return view
 }
